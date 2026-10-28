@@ -1,0 +1,153 @@
+# Usa ferramentas nativas do Python para argumentos da linha de comandos e saída de erros.
+import argparse
+import sys
+
+# Importa as funções necessárias do Scapy para ler capturas e trabalhar com IPv4, TCP e UDP.
+from scapy.all import IP, TCP, UDP, rdpcap
+
+# Importa a exceção do Scapy usada para erros de leitura de capturas.
+from scapy.error import Scapy_Exception
+
+
+# Lê um ficheiro de captura e devolve os seus pacotes.
+def load_pcap(file_path):
+    # Garante o fecho do ficheiro mesmo quando o Scapy rejeita a captura.
+    with open(file_path, "rb") as capture_file:
+        packets = rdpcap(capture_file)
+        return packets
+
+
+# Extrai os endereços IP, protocolo, portas, flags TCP, instante e tamanho de um pacote.
+def extract_packet_info(packet):
+    # Guarda o instante da captura, o tamanho capturado e os campos de rede disponíveis.
+    packet_info = {
+        "timestamp": float(packet.time),
+        "length_bytes": len(packet),
+        "source_ip": None,
+        "destination_ip": None,
+        "transport_protocol": None,
+        "source_port": None,
+        "destination_port": None,
+        "tcp_flags": None,
+    }
+
+    # Extrai os endereços quando existe uma camada IPv4.
+    if IP in packet:
+        packet_info["source_ip"] = packet[IP].src
+        packet_info["destination_ip"] = packet[IP].dst
+
+    # Extrai o protocolo de transporte, as portas e as flags dos pacotes TCP.
+    if TCP in packet:
+        packet_info["transport_protocol"] = "TCP"
+        packet_info["source_port"] = packet[TCP].sport
+        packet_info["destination_port"] = packet[TCP].dport
+
+        # Guarda as flags TCP como um número inteiro para futuras regras de deteção.
+        packet_info["tcp_flags"] = int(packet[TCP].flags)
+
+    # Verifica se existe UDP quando não foi encontrada uma camada TCP.
+    elif UDP in packet:
+        packet_info["transport_protocol"] = "UDP"
+        packet_info["source_port"] = packet[UDP].sport
+        packet_info["destination_port"] = packet[UDP].dport
+
+    # Devolve os campos extraídos num dicionário.
+    return packet_info
+
+
+# Lê uma captura e reúne a informação extraída de todos os pacotes.
+def parse_pcap(file_path):
+    packets = load_pcap(file_path)
+    parsed_packets = []
+
+    # Extrai a informação de cada pacote e adiciona-a à lista de resultados.
+    for packet in packets:
+        packet_info = extract_packet_info(packet)
+        parsed_packets.append(packet_info)
+
+    return parsed_packets
+
+
+# Fornece um ponto de entrada de linha de comandos para verificar manualmente o parser.
+def run_cli():
+    # Aceita o caminho para uma captura e um número de pacote opcional.
+    argument_parser = argparse.ArgumentParser(
+        description="Read a capture and display extracted packet information."
+    )
+    argument_parser.add_argument(
+        "file_path",
+        help="Path to the capture file."
+    )
+    argument_parser.add_argument(
+        "--packet",
+        type=int,
+        help="Display one packet using Wireshark's numbering, starting at 1."
+    )
+    args = argument_parser.parse_args()
+
+    # Rejeita zero e números negativos antes de ler a captura.
+    if args.packet is not None and args.packet < 1:
+        argument_parser.error("--packet must be greater than or equal to 1.")
+
+    # Mantém o tratamento de erros apresentado ao utilizador separado das funções de análise.
+    try:
+        parsed_packets = parse_pcap(args.file_path)
+
+    except FileNotFoundError:
+        print("Error: capture file not found.", file=sys.stderr)
+        return 1
+
+    except PermissionError:
+        print("Error: permission denied when opening the capture.", file=sys.stderr)
+        return 1
+
+    except Scapy_Exception:
+        print(
+            "Error: unable to read the capture. "
+            "The file may be invalid or unsupported.",
+            file=sys.stderr
+        )
+        return 1
+
+    except OSError as error:
+        print(f"Error: unable to access the capture: {error}", file=sys.stderr)
+        return 1
+
+    total_packets = len(parsed_packets)
+
+    # Verifica o limite superior antes de aceder ao elemento selecionado da lista.
+    if args.packet is not None:
+        if args.packet > total_packets:
+            print(
+                f"Error: packet {args.packet} does not exist. "
+                f"The capture contains {total_packets} packets.",
+                file=sys.stderr
+            )
+            return 1
+
+        print("Total packets:", total_packets)
+        print("Packet:", args.packet)
+        print(parsed_packets[args.packet - 1])
+
+    else:
+        print("Total packets:", total_packets)
+
+        # Uma captura válida pode conter cabeçalho sem qualquer registo de pacote.
+        if total_packets == 0:
+            print("The capture contains no packets.")
+            return 0
+
+        # Limita a saída no terminal enquanto continua a analisar a captura completa.
+        print("Preview: up to 5 packets")
+        for packet_number, packet_info in enumerate(
+            parsed_packets[:5], start=1
+        ):
+            print(f"Packet {packet_number}: {packet_info}")
+
+    # Indica ao terminal que a execução terminou com sucesso.
+    return 0
+
+
+# Executa o ponto de entrada da linha de comandos apenas quando este módulo é executado diretamente.
+if __name__ == "__main__":
+    raise SystemExit(run_cli())
