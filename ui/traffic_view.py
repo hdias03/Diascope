@@ -65,6 +65,7 @@ class TrafficView(QTableWidget):
             # Cada célula recebe texto; os dados originais permanecem separados.
             for column_index, value in enumerate(values):
                 text = "—" if value is None else str(value)
+
                 self.setItem(
                     row_index,
                     column_index,
@@ -72,3 +73,51 @@ class TrafficView(QTableWidget):
                 )
 
         self.resizeColumnsToContents()
+
+    # Esconde as linhas que não correspondem aos filtros e conta as visíveis.
+    def apply_filters(self, ip_filter, transport_filter, port_filter):
+        visible_count = 0
+
+        for row_index in range(self.rowCount()):
+            source_ip = self.item(row_index, 2).text()
+            destination_ip = self.item(row_index, 3).text()
+            transport = self.item(row_index, 4).text()
+            source_port = self.item(row_index, 5).text()
+            destination_port = self.item(row_index, 6).text()
+
+            # Um IP vazio aceita todos; caso contrário, exige correspondência exata.
+            ip_matches = (
+                not ip_filter
+                or ip_filter in (source_ip, destination_ip)
+            )
+
+            # Os campos de transporte ausentes aparecem como um travessão.
+            expected_transport = (
+                "—" if transport_filter == "Unclassified"
+                else transport_filter
+            )
+
+            transport_matches = (
+                transport_filter == "All"
+                or transport == expected_transport
+            )
+
+            # -1 representa qualquer porta; os outros valores são portas concretas.
+            port_matches = (
+                port_filter == -1
+                or str(port_filter) in (source_port, destination_port)
+            )
+
+            # Todos os filtros ativos têm de corresponder ao mesmo pacote.
+            matches = (
+                ip_matches
+                and transport_matches
+                and port_matches
+            )
+
+            self.setRowHidden(row_index, not matches)
+
+            if matches:
+                visible_count += 1
+
+        return visible_count

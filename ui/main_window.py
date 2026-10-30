@@ -1,18 +1,23 @@
 from pathlib import Path
 
+from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-from scapy.error import Scapy_Exception
 
-from core.parser import parse_pcap
+from ui.alerts_view import AlertsView
+from ui.capture_worker import CaptureWorker
 from ui.traffic_view import TrafficView
 
 
@@ -27,10 +32,37 @@ class MainWindow(QMainWindow):
         # Guarda os registos originais para funcionalidades futuras.
         self.packet_records = []
 
+        # Guarda os alertas da captura completa.
+        self.alert_records = []
+
+        # Mantém a tarefa acessível enquanto a thread está em execução.
+        self.capture_worker = None
+
         self.open_button = QPushButton("Open PCAP")
         self.file_label = QLabel("No capture loaded")
-        self.packet_count_label = QLabel("Packets: 0")
+        self.packet_count_label = QLabel("Packets: 0 / 0")
+
         self.traffic_view = TrafficView()
+        self.alerts_view = AlertsView()
+
+        # Permite procurar um endereço IP exato na origem ou no destino.
+        self.ip_filter_input = QLineEdit()
+        self.ip_filter_input.setPlaceholderText(
+            "Exact source or destination IP"
+        )
+        self.ip_filter_input.setClearButtonEnabled(True)
+
+        # Limita as opções aos protocolos que o parser já distingue.
+        self.transport_filter_input = QComboBox()
+        self.transport_filter_input.addItems(
+            ["All", "TCP", "UDP", "Unclassified"]
+        )
+
+        # Usa -1 como opção especial, mantendo 0 como uma porta distinta.
+        self.port_filter_input = QSpinBox()
+        self.port_filter_input.setRange(-1, 65535)
+        self.port_filter_input.setSpecialValueText("Any")
+        self.port_filter_input.setValue(-1)
 
         # Organiza o botão, o nome do ficheiro e a contagem numa linha.
         controls_layout = QHBoxLayout()
@@ -39,10 +71,39 @@ class MainWindow(QMainWindow):
         controls_layout.addStretch()
         controls_layout.addWidget(self.packet_count_label)
 
-        # Coloca os controlos acima da tabela.
+        # Organiza os filtros numa linha separada dos controlos de abertura.
+        filters_layout = QHBoxLayout()
+        filters_layout.addWidget(QLabel("IP:"))
+        filters_layout.addWidget(self.ip_filter_input, 1)
+        filters_layout.addWidget(QLabel("Transport:"))
+        filters_layout.addWidget(self.transport_filter_input)
+        filters_layout.addWidget(QLabel("Port:"))
+        filters_layout.addWidget(self.port_filter_input)
+
+        # Mantém os filtros dentro do separador de tráfego.
+        traffic_page = QWidget()
+        traffic_layout = QVBoxLayout(traffic_page)
+        traffic_layout.setContentsMargins(0, 0, 0, 0)
+        traffic_layout.addLayout(filters_layout)
+        traffic_layout.addWidget(self.traffic_view)
+
+        # Separa a consulta de pacotes da consulta de alertas.
+        self.tabs = QTabWidget()
+        self.tabs.addTab(
+            traffic_page,
+            "Traffic",
+        )
+
+        # Guarda o índice para atualizar a contagem no título.
+        self.alerts_tab_index = self.tabs.addTab(
+            self.alerts_view,
+            "Alerts (0)",
+        )
+
+        # Os controlos de abertura ficam acima dos dois separadores.
         main_layout = QVBoxLayout()
         main_layout.addLayout(controls_layout)
-        main_layout.addWidget(self.traffic_view)
+        main_layout.addWidget(self.tabs)
 
         # QMainWindow recebe um widget central que contém o layout.
         central_widget = QWidget()
@@ -50,11 +111,31 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central_widget)
 
         # Liga o clique no botão ao método responsável por abrir a captura.
-        self.open_button.clicked.connect(self.open_capture)
+        self.open_button.clicked.connect(
+            self.open_capture
+        )
+
+        # Atualiza as linhas visíveis sempre que um dos filtros muda.
+        self.ip_filter_input.textChanged.connect(
+            self.apply_filters
+        )
+
+        self.transport_filter_input.currentTextChanged.connect(
+            self.apply_filters
+        )
+
+        self.port_filter_input.valueChanged.connect(
+            self.apply_filters
+        )
+
         self.statusBar().showMessage("Ready")
 
-    # Permite escolher uma captura e carrega os seus registos.
+    # Permite escolher uma captura e inicia a leitura em segundo plano.
     def open_capture(self):
+        # Evita iniciar outra leitura enquanto existe uma tarefa pendente.
+        if self.capture_worker is not None:
+            return
+
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Open capture",
@@ -66,25 +147,130 @@ class MainWindow(QMainWindow):
         if not file_path:
             return
 
-        # Analisa primeiro; só substitui os dados atuais se a leitura funcionar.
-        try:
-            packet_records = parse_pcap(file_path)
+        # Mostra o estado de carregamento e impede pedidos simultâneos.
+        self.open_button.setEnabled(False)
+        self.open_button.setText("Loading...")
 
-        except (OSError, Scapy_Exception, EOFError) as error:
-            QMessageBox.warning(
+        self.statusBar().showMessage(
+            f"Loading {Path(file_path).name}..."
+        )
+
+        # Cria a tarefa e liga os seus resultados aos métodos da janela.
+        self.capture_worker = CaptureWorker(
+            file_path,
+            self,
+        )
+
+        self.capture_worker.loaded.connect(
+            self.on_capture_loaded
+        )
+
+        self.capture_worker.failed.connect(
+            self.on_capture_failed
+        )
+
+        # finished é emitido pelo QThread, quer a leitura tenha sucesso ou falhe.
+        self.capture_worker.finished.connect(
+            self.on_loading_finished
+        )
+
+        # Agenda a libertação do objeto Qt depois de a thread terminar.
+        self.capture_worker.finished.connect(
+            self.capture_worker.deleteLater
+        )
+
+        # Inicia a nova thread; chamar run() diretamente não faria isso.
+        self.capture_worker.start()
+
+    # Aplica os filtros atuais e apresenta a contagem visível e total.
+    @Slot()
+    def apply_filters(self):
+        visible_count = self.traffic_view.apply_filters(
+            self.ip_filter_input.text().strip(),
+            self.transport_filter_input.currentText(),
+            self.port_filter_input.value(),
+        )
+
+        self.packet_count_label.setText(
+            f"Packets: {visible_count} / {len(self.packet_records)}"
+        )
+
+    # Recebe os resultados completos na thread da interface.
+    @Slot(str, object, object)
+    def on_capture_loaded(
+        self,
+        file_path,
+        packet_records,
+        alerts,
+    ):
+        self.packet_records = packet_records
+        self.alert_records = alerts
+
+        # Atualiza as duas tabelas apenas depois de a análise terminar.
+        self.traffic_view.display_packets(
+            self.packet_records
+        )
+
+        self.alerts_view.display_alerts(
+            self.alert_records
+        )
+
+        self.file_label.setText(
+            Path(file_path).name
+        )
+
+        self.file_label.setToolTip(
+            file_path
+        )
+
+        # Os filtros afetam o tráfego visível, sem alterar os alertas.
+        self.apply_filters()
+
+        self.tabs.setTabText(
+            self.alerts_tab_index,
+            f"Alerts ({len(self.alert_records)})",
+        )
+
+        self.statusBar().showMessage(
+            f"Capture loaded — {len(self.alert_records)} alert(s)"
+        )
+
+    # Apresenta a falha sem substituir os dados da captura anterior.
+    @Slot(str)
+    def on_capture_failed(self, message):
+        self.statusBar().showMessage(
+            "Capture could not be loaded"
+        )
+
+        QMessageBox.warning(
+            self,
+            "Unable to open capture",
+            f"The capture could not be loaded.\n\n{message}",
+        )
+
+    # Repõe os controlos depois de a thread terminar.
+    @Slot()
+    def on_loading_finished(self):
+        self.capture_worker = None
+        self.open_button.setText(
+            "Open PCAP"
+        )
+        self.open_button.setEnabled(
+            True
+        )
+
+    # Evita destruir a janela enquanto a tarefa ainda está pendente.
+    def closeEvent(self, event):
+        if self.capture_worker is not None:
+            event.ignore()
+
+            QMessageBox.information(
                 self,
-                "Unable to open capture",
-                f"The capture could not be loaded.\n\n{error}",
+                "Capture loading",
+                "Please wait for the capture to finish loading "
+                "before closing Diascope.",
             )
+
             return
 
-        self.packet_records = packet_records
-        self.traffic_view.display_packets(self.packet_records)
-
-        # Atualiza a informação apresentada depois de carregar a captura.
-        self.file_label.setText(Path(file_path).name)
-        self.file_label.setToolTip(file_path)
-        self.packet_count_label.setText(
-            f"Packets: {len(self.packet_records)}"
-        )
-        self.statusBar().showMessage("Capture loaded")
+        super().closeEvent(event)
