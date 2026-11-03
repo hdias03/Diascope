@@ -46,3 +46,94 @@ def calculate_statistics(packet_records):
         "transport_counts": transport_counts,
         "observed_ip_count": int(observed_ip_count),
     }
+
+
+# Calcula os principais IPs de origem e portas de destino da captura.
+def calculate_traffic_rankings(packet_records, limit=5):
+    if limit < 1:
+        raise ValueError("limit must be at least 1.")
+
+    # Mantém o mesmo formato de resultado para capturas vazias.
+    if not packet_records:
+        return {
+            "top_sources": [],
+            "top_destination_ports": [],
+        }
+
+    dataframe = pd.DataFrame(packet_records)
+
+    # Agrupa os pacotes pelo IP de origem.
+    # size conta os pacotes; sum soma os bytes capturados.
+    source_summary = (
+        dataframe
+        .dropna(subset=["source_ip"])
+        .groupby("source_ip", as_index=False)
+        .agg(
+            packet_count=("length_bytes", "size"),
+            total_bytes=("length_bytes", "sum"),
+        )
+    )
+
+    # Mostra primeiro quem enviou mais bytes.
+    # Em caso de empate, ordena pelo texto do IP para manter consistência.
+    source_summary = (
+        source_summary
+        .sort_values(
+            ["total_bytes", "source_ip"],
+            ascending=[False, True],
+        )
+        .head(limit)
+    )
+
+    # Considera apenas portas disponíveis em pacotes TCP ou UDP.
+    port_packets = dataframe.loc[
+        dataframe["transport_protocol"].isin(["TCP", "UDP"])
+    ].dropna(subset=["destination_port"])
+
+    # A mesma porta em TCP e UDP representa duas entradas distintas.
+    port_summary = (
+        port_packets
+        .groupby(
+            ["transport_protocol", "destination_port"],
+            as_index=False,
+        )
+        .agg(
+            packet_count=("length_bytes", "size"),
+        )
+    )
+
+    # Ordena por frequência e usa protocolo e porta para desempatar.
+    port_summary = (
+        port_summary
+        .sort_values(
+            ["packet_count", "transport_protocol", "destination_port"],
+            ascending=[False, True, True],
+        )
+        .head(limit)
+    )
+
+    # Converte as linhas do Pandas em dicionários com tipos Python.
+    top_sources = [
+        {
+            "source_ip": row.source_ip,
+            "packet_count": int(row.packet_count),
+            "total_bytes": int(row.total_bytes),
+        }
+        for row in source_summary.itertuples(index=False)
+    ]
+
+    # Converte a porta para int porque valores ausentes podem provocar
+    # uma representação numérica com casas decimais no DataFrame.
+    top_destination_ports = [
+        {
+            "transport_protocol": row.transport_protocol,
+            "destination_port": int(row.destination_port),
+            "packet_count": int(row.packet_count),
+        }
+        for row in port_summary.itertuples(index=False)
+    ]
+
+    return {
+        "top_sources": top_sources,
+        "top_destination_ports": top_destination_ports,
+    }

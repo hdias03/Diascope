@@ -94,3 +94,92 @@ def detect_port_scans(
             alerted_pairs.add(pair)
 
     return alerts
+
+
+# Deteta um volume elevado de pacotes SYN sem ACK por par de IPs.
+def detect_syn_activity(
+    packet_records,
+    syn_threshold=100,
+    window_seconds=10.0,
+):
+    # Valida os parâmetros antes de analisar a captura.
+    if syn_threshold < 1:
+        raise ValueError("syn_threshold must be at least 1.")
+
+    if window_seconds <= 0:
+        raise ValueError("window_seconds must be greater than zero.")
+
+    alerts = []
+
+    # Cada par de IPs mantém a sua própria janela de pacotes SYN.
+    windows = defaultdict(deque)
+    alerted_pairs = set()
+
+    # Ordena por tempo e preserva a numeração original dos pacotes.
+    indexed_packets = sorted(
+        enumerate(packet_records, start=1),
+        key=lambda item: item[1]["timestamp"],
+    )
+
+    for packet_number, packet in indexed_packets:
+        source_ip = packet["source_ip"]
+        destination_ip = packet["destination_ip"]
+        flags = packet["tcp_flags"]
+
+        # A regra só pode analisar TCP com IPs e flags disponíveis.
+        if (
+            packet["transport_protocol"] != "TCP"
+            or source_ip is None
+            or destination_ip is None
+            or flags is None
+        ):
+            continue
+
+        # As flags são bits que podem estar ativos em simultâneo.
+        # 0x02 identifica SYN e 0x10 identifica ACK.
+        has_syn = bool(flags & 0x02)
+        has_ack = bool(flags & 0x10)
+
+        # Exclui SYN+ACK para não contar as respostas normais do servidor.
+        if not has_syn or has_ack:
+            continue
+
+        pair = (source_ip, destination_ip)
+
+        # Mantém um único alerta desta regra por par e por captura.
+        if pair in alerted_pairs:
+            continue
+
+        timestamp = packet["timestamp"]
+        window = windows[pair]
+
+        # Remove os SYN que já ficaram fora da janela temporal.
+        while window and timestamp - window[0][0] > window_seconds:
+            window.popleft()
+
+        # Cada entrada guarda o instante e o número original do pacote.
+        window.append((timestamp, packet_number))
+
+        if len(window) > syn_threshold:
+            alerts.append(
+                {
+                    "rule": "syn_activity",
+                    "title": "High SYN Activity",
+                    "severity": "MEDIUM",
+                    "source_ip": source_ip,
+                    "destination_ip": destination_ip,
+                    "start_timestamp": window[0][0],
+                    "end_timestamp": timestamp,
+                    "window_seconds": window_seconds,
+                    "syn_threshold": syn_threshold,
+                    "syn_count": len(window),
+                    "packet_count": len(window),
+                    "packet_numbers": [
+                        entry[1] for entry in window
+                    ],
+                }
+            )
+
+            alerted_pairs.add(pair)
+
+    return alerts

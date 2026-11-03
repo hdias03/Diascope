@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ui.alerts_view import AlertsView
 from ui.capture_worker import CaptureWorker
+from ui.dashboard import Dashboard
 from ui.traffic_view import TrafficView
 
 
@@ -35,6 +36,9 @@ class MainWindow(QMainWindow):
         # Guarda os alertas da captura completa.
         self.alert_records = []
 
+        # None distingue a ausência de captura de uma captura vazia.
+        self.capture_statistics = None
+
         # Mantém a tarefa acessível enquanto a thread está em execução.
         self.capture_worker = None
 
@@ -44,6 +48,7 @@ class MainWindow(QMainWindow):
 
         self.traffic_view = TrafficView()
         self.alerts_view = AlertsView()
+        self.dashboard = Dashboard()
 
         # Permite procurar um endereço IP exato na origem ou no destino.
         self.ip_filter_input = QLineEdit()
@@ -87,8 +92,15 @@ class MainWindow(QMainWindow):
         traffic_layout.addLayout(filters_layout)
         traffic_layout.addWidget(self.traffic_view)
 
-        # Separa a consulta de pacotes da consulta de alertas.
+        # Separa o resumo, a consulta de pacotes e a consulta de alertas.
         self.tabs = QTabWidget()
+
+        # Mostra primeiro o resumo geral da captura.
+        self.tabs.addTab(
+            self.dashboard,
+            "Overview",
+        )
+
         self.tabs.addTab(
             traffic_page,
             "Traffic",
@@ -196,23 +208,30 @@ class MainWindow(QMainWindow):
         )
 
     # Recebe os resultados completos na thread da interface.
-    @Slot(str, object, object)
+    @Slot(str, object, object, object)
     def on_capture_loaded(
         self,
         file_path,
         packet_records,
         alerts,
+        statistics,
     ):
         self.packet_records = packet_records
         self.alert_records = alerts
+        self.capture_statistics = statistics
 
-        # Atualiza as duas tabelas apenas depois de a análise terminar.
+        # Atualiza as três vistas com resultados da mesma captura.
         self.traffic_view.display_packets(
             self.packet_records
         )
 
         self.alerts_view.display_alerts(
             self.alert_records
+        )
+
+        self.dashboard.display_statistics(
+            self.capture_statistics,
+            len(self.alert_records),
         )
 
         self.file_label.setText(
