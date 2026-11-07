@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from exports.csv_export import export_alerts_csv, export_packets_csv
 from ui.alerts_view import AlertsView
 from ui.capture_worker import CaptureWorker
 from ui.dashboard import Dashboard
@@ -39,10 +40,29 @@ class MainWindow(QMainWindow):
         # None distingue a ausência de captura de uma captura vazia.
         self.capture_statistics = None
 
+        # Guarda a origem da captura para sugerir o nome do CSV.
+        self.capture_path = None
+
         # Mantém a tarefa acessível enquanto a thread está em execução.
         self.capture_worker = None
 
         self.open_button = QPushButton("Open PCAP")
+
+        # Só permite exportar depois de carregar uma captura.
+        self.export_packets_button = QPushButton("Export packets CSV")
+        self.export_packets_button.setEnabled(False)
+        self.export_packets_button.setToolTip(
+            "Export all packets from the loaded capture. "
+            "Traffic filters do not affect this export."
+        )
+
+        self.export_alerts_button = QPushButton("Export alerts CSV")
+        self.export_alerts_button.setEnabled(False)
+        self.export_alerts_button.setToolTip(
+            "Export all alerts and their evidence from the loaded capture. "
+            "Traffic filters do not affect this export."
+        )
+
         self.file_label = QLabel("No capture loaded")
         self.packet_count_label = QLabel("Packets: 0 / 0")
 
@@ -72,6 +92,8 @@ class MainWindow(QMainWindow):
         # Organiza o botão, o nome do ficheiro e a contagem numa linha.
         controls_layout = QHBoxLayout()
         controls_layout.addWidget(self.open_button)
+        controls_layout.addWidget(self.export_packets_button)
+        controls_layout.addWidget(self.export_alerts_button)
         controls_layout.addWidget(self.file_label)
         controls_layout.addStretch()
         controls_layout.addWidget(self.packet_count_label)
@@ -112,7 +134,7 @@ class MainWindow(QMainWindow):
             "Alerts (0)",
         )
 
-        # Os controlos de abertura ficam acima dos dois separadores.
+        # Os controlos de abertura e exportação ficam acima dos separadores.
         main_layout = QVBoxLayout()
         main_layout.addLayout(controls_layout)
         main_layout.addWidget(self.tabs)
@@ -125,6 +147,14 @@ class MainWindow(QMainWindow):
         # Liga o clique no botão ao método responsável por abrir a captura.
         self.open_button.clicked.connect(
             self.open_capture
+        )
+
+        # Liga o botão à escolha do destino e gravação do CSV.
+        self.export_packets_button.clicked.connect(
+            self.export_packets
+        )
+        self.export_alerts_button.clicked.connect(
+            self.export_alerts
         )
 
         # Atualiza as linhas visíveis sempre que um dos filtros muda.
@@ -161,6 +191,11 @@ class MainWindow(QMainWindow):
 
         # Mostra o estado de carregamento e impede pedidos simultâneos.
         self.open_button.setEnabled(False)
+
+        # Impede exportações enquanto a captura está a ser substituída.
+        self.export_packets_button.setEnabled(False)
+        self.export_alerts_button.setEnabled(False)
+
         self.open_button.setText("Loading...")
 
         self.statusBar().showMessage(
@@ -219,6 +254,7 @@ class MainWindow(QMainWindow):
         self.packet_records = packet_records
         self.alert_records = alerts
         self.capture_statistics = statistics
+        self.capture_path = Path(file_path)
 
         # Atualiza as três vistas com resultados da mesma captura.
         self.traffic_view.display_packets(
@@ -277,6 +313,110 @@ class MainWindow(QMainWindow):
         self.open_button.setEnabled(
             True
         )
+
+        # Uma captura vazia também pode ser exportada: produz apenas o cabeçalho.
+        self.export_packets_button.setEnabled(
+            self.capture_path is not None
+        )
+        self.export_alerts_button.setEnabled(
+            self.capture_path is not None
+        )
+
+    # Exporta a captura completa para um destino escolhido pelo utilizador.
+    @Slot()
+    def export_packets(self):
+        self._export_csv("packet", self.packet_records, export_packets_csv)
+
+    # Inclui todos os alertas, independentemente dos filtros de tráfego.
+    @Slot()
+    def export_alerts(self):
+        self._export_csv("alert", self.alert_records, export_alerts_csv)
+
+    # Partilha o diálogo e as proteções entre as duas exportações.
+    def _export_csv(self, record_name, records, export_function):
+        # Protege também chamadas diretas ao método.
+        if self.capture_path is None or self.capture_worker is not None:
+            return
+
+        dialog = QFileDialog(self, f"Export {record_name}s")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setNameFilter("CSV files (*.csv)")
+
+        # Acrescenta a extensão quando o utilizador escreve apenas o nome.
+        dialog.setDefaultSuffix("csv")
+
+        # Exemplo: 2.pcap sugere 2_packets.csv ou 2_alerts.csv.
+        dialog.selectFile(
+            f"{self.capture_path.stem}_{record_name}s.csv"
+        )
+
+        try:
+            # Cancelar termina sem gravar ficheiros.
+            if not dialog.exec():
+                return
+
+            export_path = Path(dialog.selectedFiles()[0])
+
+        finally:
+            # Liberta o diálogo quando terminar a interação.
+            dialog.deleteLater()
+
+        try:
+            # Impede que a exportação substitua a captura original.
+            same_capture = (
+                export_path.resolve()
+                == self.capture_path.resolve()
+            )
+
+            # Reconhece também caminhos diferentes para o mesmo ficheiro existente.
+            if (
+                not same_capture
+                and export_path.exists()
+                and self.capture_path.exists()
+            ):
+                same_capture = export_path.samefile(
+                    self.capture_path
+                )
+
+            if same_capture:
+                QMessageBox.warning(
+                    self,
+                    "Invalid export destination",
+                    "Choose a different file. "
+                    "The original capture cannot be overwritten.",
+                )
+                return
+
+            # Usa os registos completos, independentemente das linhas visíveis.
+            exported_count = export_function(
+                export_path,
+                records,
+            )
+
+        except OSError as error:
+            self.statusBar().showMessage(
+                f"{record_name.capitalize()} export failed"
+            )
+
+            QMessageBox.warning(
+                self,
+                f"Unable to export {record_name}s",
+                f"The CSV file could not be saved.\n\n{error}",
+            )
+
+        else:
+            self.statusBar().showMessage(
+                f"Exported {exported_count} {record_name}(s) "
+                f"to {export_path.name}"
+            )
+
+            QMessageBox.information(
+                self,
+                "Export complete",
+                f"Exported {exported_count} {record_name}(s).\n\n"
+                f"{export_path}",
+            )
 
     # Evita destruir a janela enquanto a tarefa ainda está pendente.
     def closeEvent(self, event):
