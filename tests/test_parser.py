@@ -2,10 +2,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # Constrói pacotes controlados e escreve capturas temporárias sem enviar tráfego.
 from scapy.all import ARP, IP, TCP, UDP, Ether, Raw, wrpcap
 from scapy.error import Scapy_Exception
+from scapy.utils import PcapNgWriter, PcapWriter
 
 from core.parser import extract_packet_info, parse_pcap
 
@@ -115,6 +117,63 @@ class ParserTests(unittest.TestCase):
 
         with self.assertRaises(FileNotFoundError):
             parse_pcap(str(missing_path))
+
+    # Uma captura com cabeçalho válido e sem pacotes continua a ser aceite.
+    def test_empty_capture_returns_empty_list(self):
+        capture_path = self.temp_path / "empty.pcap"
+        with PcapWriter(str(capture_path), linktype=1) as writer:
+            writer.write_header(None)
+
+        self.assertEqual(parse_pcap(capture_path), [])
+
+    # Mantém a deteção automática de PCAPNG que o leitor anterior já oferecia.
+    def test_parse_pcapng_preserves_packet_fields(self):
+        capture_path = self.temp_path / "mixed.pcapng"
+        with PcapNgWriter(str(capture_path)) as writer:
+            writer.write([self.udp_packet, self.tcp_packet])
+
+        self.assertEqual(
+            parse_pcap(capture_path),
+            [extract_packet_info(self.udp_packet), extract_packet_info(self.tcp_packet)],
+        )
+
+    # Confirma que a extração começa antes de o leitor chegar ao fim da captura.
+    def test_extracts_packets_before_reading_entire_capture(self):
+        capture_path = self.temp_path / "streamed.pcap"
+        wrpcap(str(capture_path), [self.udp_packet, self.tcp_packet])
+        positions = []
+
+        with open(capture_path, "rb") as capture_file:
+            def extract_and_record_position(packet):
+                positions.append(capture_file.tell())
+                return extract_packet_info(packet)
+
+            with (
+                patch("core.parser.open", return_value=capture_file),
+                patch("core.parser.extract_packet_info", side_effect=extract_and_record_position),
+            ):
+                results = parse_pcap(capture_path)
+
+            self.assertTrue(capture_file.closed)
+
+        self.assertEqual(len(results), 2)
+        self.assertLess(positions[0], capture_path.stat().st_size)
+        self.assertEqual(positions[1], capture_path.stat().st_size)
+
+    # Fecha o ficheiro também quando a extração falha a meio da leitura.
+    def test_extraction_failure_closes_capture(self):
+        capture_path = self.temp_path / "failure.pcap"
+        wrpcap(str(capture_path), [self.udp_packet, self.tcp_packet])
+
+        with open(capture_path, "rb") as capture_file:
+            with (
+                patch("core.parser.open", return_value=capture_file),
+                patch("core.parser.extract_packet_info", side_effect=RuntimeError("Extraction failed")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Extraction failed"):
+                    parse_pcap(capture_path)
+
+            self.assertTrue(capture_file.closed)
 
     # Garante que um ficheiro de texto é rejeitado mesmo quando a extensão é .pcap.
     def test_invalid_capture_raises_scapy_exception(self):

@@ -3,18 +3,10 @@ import argparse
 import sys
 
 # Importa as funções necessárias do Scapy para ler capturas e trabalhar com IPv4, TCP e UDP.
-from scapy.all import IP, TCP, UDP, rdpcap
+from scapy.all import IP, TCP, UDP, PcapReader
 
 # Importa a exceção do Scapy usada para erros de leitura de capturas.
 from scapy.error import Scapy_Exception
-
-
-# Lê um ficheiro de captura e devolve os seus pacotes.
-def load_pcap(file_path):
-    # Garante o fecho do ficheiro mesmo quando o Scapy rejeita a captura.
-    with open(file_path, "rb") as capture_file:
-        packets = rdpcap(capture_file)
-        return packets
 
 
 # Extrai os endereços IP, protocolo, portas, flags TCP, instante e tamanho de um pacote.
@@ -57,14 +49,19 @@ def extract_packet_info(packet):
 
 # Lê uma captura e reúne a informação extraída de todos os pacotes.
 def parse_pcap(file_path):
-    packets = load_pcap(file_path)
     parsed_packets = []
 
-    # Extrai a informação de cada pacote e adiciona-a à lista de resultados.
-    for packet in packets:
-        packet_info = extract_packet_info(packet)
-        parsed_packets.append(packet_info)
+    # O with exterior fecha o ficheiro mesmo se a criação do leitor falhar.
+    # Isto evita deixar capturas inválidas bloqueadas no Windows.
+    with open(file_path, "rb") as capture_file:
+        with PcapReader(capture_file) as reader:
+            # Lê um pacote de cada vez, em vez de guardar todos os objetos Scapy.
+            # Conserva apenas os campos usados pela análise, interface e exportação.
+            for packet in reader:
+                packet_info = extract_packet_info(packet)
+                parsed_packets.append(packet_info)
 
+    # Os registos continuam completos e na ordem original da captura.
     return parsed_packets
 
 
