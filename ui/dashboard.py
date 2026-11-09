@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFormLayout,
@@ -16,6 +20,55 @@ class Dashboard(QWidget):
         super().__init__(parent)
 
         main_layout = QVBoxLayout(self)
+
+        # Organiza o logótipo e a identificação da aplicação lado a lado.
+        header_layout = QHBoxLayout()
+
+        # Este ficheiro está dentro de ui/, por isso parents[1]
+        # corresponde à pasta principal do projeto.
+        project_directory = Path(__file__).resolve().parents[1]
+        logo_path = (
+            project_directory
+            / "assets"
+            / "Diascope_logoprincipal.png"
+        )
+
+        logo_pixmap = QPixmap(str(logo_path))
+
+        # Mostra a imagem apenas se o Qt conseguir carregá-la.
+        if not logo_pixmap.isNull():
+            logo_label = QLabel()
+            logo_label.setPixmap(
+                logo_pixmap.scaled(
+                    112,
+                    112,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            header_layout.addWidget(logo_label)
+
+        # Agrupa o nome e a descrição numa coluna.
+        identity_layout = QVBoxLayout()
+
+        title_label = QLabel("Diascope")
+
+        # Parte da fonte atual para respeitar o estilo do sistema.
+        title_font = title_label.font()
+        title_font.setPointSize(20)
+        title_font.setBold(True)
+        title_label.setFont(title_font)
+
+        subtitle_label = QLabel(
+            "Network traffic analysis and threat detection"
+        )
+        subtitle_label.setWordWrap(True)
+
+        identity_layout.addWidget(title_label)
+        identity_layout.addWidget(subtitle_label)
+
+        header_layout.addLayout(identity_layout, 1)
+        main_layout.addLayout(header_layout)
 
         # Explica que os filtros do separador Traffic não alteram este resumo.
         description = QLabel(
