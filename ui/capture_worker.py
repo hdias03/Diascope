@@ -4,7 +4,7 @@ from PySide6.QtCore import QThread, Signal
 from scapy.error import Scapy_Exception
 
 from core.detectors import detect_port_scans, detect_syn_activity
-from core.parser import parse_pcap
+from core.parser import CaptureLimitError, parse_pcap
 from core.statistics import (
     calculate_statistics,
     calculate_traffic_rankings,
@@ -59,7 +59,7 @@ class CaptureWorker(QThread):
             statistics.update(rankings)
 
         # Comunica erros esperados de acesso ou leitura da captura.
-        except (OSError, Scapy_Exception, EOFError) as error:
+        except (OSError, Scapy_Exception, EOFError, CaptureLimitError) as error:
             self.failed.emit(str(error))
 
         # Regista erros inesperados no terminal e informa a interface.

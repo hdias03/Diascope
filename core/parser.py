@@ -1,5 +1,6 @@
 # Usa ferramentas nativas do Python para argumentos da linha de comandos e saída de erros.
 import argparse
+import os
 import sys
 
 # Importa as funções necessárias do Scapy para ler capturas e trabalhar com IPv4, TCP e UDP.
@@ -7,6 +8,17 @@ from scapy.all import IP, TCP, UDP, PcapReader
 
 # Importa a exceção do Scapy usada para erros de leitura de capturas.
 from scapy.error import Scapy_Exception
+
+
+# Limites iniciais da versão académica, incluindo a captura de 961 180 pacotes testada.
+# O tamanho do ficheiro não indica quantos registos ficarão em memória.
+MAX_CAPTURE_BYTES = 100 * 1024 * 1024
+MAX_CAPTURE_PACKETS = 1_000_000
+
+
+# Distingue uma captura demasiado grande de um formato inválido ou erro de acesso.
+class CaptureLimitError(ValueError):
+    pass
 
 
 # Extrai os endereços IP, protocolo, portas, flags TCP, instante e tamanho de um pacote.
@@ -54,10 +66,24 @@ def parse_pcap(file_path):
     # O with exterior fecha o ficheiro mesmo se a criação do leitor falhar.
     # Isto evita deixar capturas inválidas bloqueadas no Windows.
     with open(file_path, "rb") as capture_file:
+        # Verifica o ficheiro aberto antes de entregar os dados ao Scapy.
+        if os.fstat(capture_file.fileno()).st_size > MAX_CAPTURE_BYTES:
+            raise CaptureLimitError(
+                f"Capture exceeds the {MAX_CAPTURE_BYTES / (1024 * 1024):g} MiB "
+                "file size limit. Open a smaller capture. No partial results were loaded."
+            )
+
         with PcapReader(capture_file) as reader:
             # Lê um pacote de cada vez, em vez de guardar todos os objetos Scapy.
             # Conserva apenas os campos usados pela análise, interface e exportação.
             for packet in reader:
+                # Aceita exatamente o limite; o pacote seguinte rejeita a análise completa.
+                # Não devolve uma amostra que possa produzir estatísticas ou alertas incompletos.
+                if len(parsed_packets) >= MAX_CAPTURE_PACKETS:
+                    raise CaptureLimitError(
+                        f"Capture exceeds the {MAX_CAPTURE_PACKETS:,} packet limit. "
+                        "Open a smaller capture. No partial results were loaded."
+                    )
                 packet_info = extract_packet_info(packet)
                 parsed_packets.append(packet_info)
 
@@ -96,6 +122,10 @@ def run_cli():
 
     except PermissionError:
         print("Error: permission denied when opening the capture.", file=sys.stderr)
+        return 1
+
+    except CaptureLimitError as error:
+        print(f"Error: {error}", file=sys.stderr)
         return 1
 
     except Scapy_Exception:

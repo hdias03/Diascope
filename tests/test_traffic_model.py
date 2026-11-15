@@ -110,9 +110,62 @@ class TrafficModelTests(unittest.TestCase):
                 return packet
 
         self.model.set_packets(LazyRecords())
-        self.assertEqual(self.model.rowCount(), 1_000_000)
+        self.assertEqual(self.model.rowCount(), 1000)
+        self.assertEqual(self.model.page_count(), 1000)
         self.assertEqual(self.model.apply_filters("", "All", -1), 1_000_000)
-        self.assertEqual(self.displayed_row(999_999)[0], "1000000")
+        self.model.set_page(999)
+        self.assertEqual(self.displayed_row(999)[0], "1000000")
+
+    # Os limites das páginas não devem perder nem duplicar pacotes.
+    def test_page_boundaries_and_original_timestamps(self):
+        records = [dict(self.records[0], timestamp=100.0 + index)
+                   for index in range(2001)]
+        self.model.set_packets(records)
+        self.assertEqual(self.model.page_count(), 3)
+        self.assertEqual(self.model.filtered_count(), 2001)
+        self.assertEqual(self.displayed_row(999)[:2], ["1000", "999.000000"])
+        self.model.set_page(1)
+        self.assertEqual(self.displayed_row(0)[:2], ["1001", "1000.000000"])
+        self.assertEqual(self.displayed_row(999)[0], "2000")
+        self.model.set_page(2)
+        self.assertEqual(self.model.rowCount(), 1)
+        self.assertEqual(self.displayed_row(0)[:2], ["2001", "2000.000000"])
+        self.model.set_page(0)
+        self.assertEqual(self.displayed_row(0)[0], "1")
+
+    # Um múltiplo exato não cria uma página vazia e a navegação fica dentro dos limites.
+    def test_exact_page_size_and_invalid_page_bounds(self):
+        self.model.set_packets([self.records[0]] * 2000)
+        self.assertEqual(self.model.page_count(), 2)
+        self.model.set_page(999)
+        self.assertEqual(self.model.page_index, 1)
+        self.assertEqual(self.model.rowCount(), 1000)
+        self.model.set_page(-1)
+        self.assertEqual(self.model.page_index, 0)
+        self.model.set_packets([])
+        self.model.set_page(10)
+        self.assertEqual(self.model.page_index, 0)
+        self.assertEqual(self.model.page_count(), 0)
+        self.assertEqual(self.model.rowCount(), 0)
+
+    # Procura também fora da página atual e pagina os resultados na ordem original.
+    def test_filters_search_all_pages_and_reset_page(self):
+        records = [dict(self.records[index % 2]) for index in range(4002)]
+        self.model.set_packets(records)
+        self.model.set_page(4)
+        self.assertEqual(self.model.apply_filters("", "UDP", -1), 2001)
+        self.assertEqual(self.model.page_index, 0)
+        self.assertEqual(self.model.page_count(), 3)
+        self.assertEqual(self.displayed_row(0)[0], "2")
+        self.model.set_page(2)
+        self.assertEqual(self.model.rowCount(), 1)
+        self.assertEqual(self.displayed_row(0)[0], "4002")
+        self.assertEqual(self.model.apply_filters("", "All", -1), 4002)
+        self.assertEqual(self.model.page_index, 0)
+        self.model.set_page(4)
+        self.model.set_packets(self.records)
+        self.assertEqual(self.model.page_index, 0)
+        self.assertEqual(self.model.rowCount(), 3)
 
 
 if __name__ == "__main__":

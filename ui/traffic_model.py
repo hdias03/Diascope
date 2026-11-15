@@ -3,6 +3,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 # Fornece texto à tabela apenas quando o Qt pede uma célula.
 class TrafficModel(QAbstractTableModel):
+    PAGE_SIZE = 1000
     HEADERS = (
         "No.", "Time (s)", "Source IP", "Destination IP", "Transport",
         "Source port", "Destination port", "Bytes", "TCP flags",
@@ -18,14 +19,23 @@ class TrafficModel(QAbstractTableModel):
 
         # None significa mostrar tudo, sem criar uma lista extra de índices.
         self._visible_rows = None
+        self.page_index = 0
+
+    # Conta todos os resultados do filtro, não apenas os da página atual.
+    def filtered_count(self):
+        if self._visible_rows is None:
+            return len(self._packet_records)
+        return len(self._visible_rows)
+
+    def page_count(self):
+        return (self.filtered_count() + self.PAGE_SIZE - 1) // self.PAGE_SIZE
 
     # Uma tabela plana não tem linhas nem colunas dentro de outras células.
     def rowCount(self, parent=QModelIndex()):
         if parent.isValid():
             return 0
-        if self._visible_rows is None:
-            return len(self._packet_records)
-        return len(self._visible_rows)
+        remaining = self.filtered_count() - self.page_index * self.PAGE_SIZE
+        return max(0, min(self.PAGE_SIZE, remaining))
 
     def columnCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.HEADERS)
@@ -49,7 +59,7 @@ class TrafficModel(QAbstractTableModel):
             return None
 
         # Um filtro muda as linhas visíveis, mas preserva o número original.
-        packet_index = index.row()
+        packet_index = self.page_index * self.PAGE_SIZE + index.row()
         if self._visible_rows is not None:
             packet_index = self._visible_rows[packet_index]
         packet = self._packet_records[packet_index]
@@ -70,6 +80,16 @@ class TrafficModel(QAbstractTableModel):
         self.beginResetModel()
         self._packet_records = packet_records
         self._visible_rows = None
+        self.page_index = 0
+        self.endResetModel()
+
+    # Limita a navegação às páginas existentes; uma captura vazia fica no índice zero.
+    def set_page(self, page_index):
+        page_index = max(0, min(page_index, self.page_count() - 1))
+        if page_index == self.page_index:
+            return
+        self.beginResetModel()
+        self.page_index = page_index
         self.endResetModel()
 
     # Guarda apenas os índices que correspondem aos três filtros em conjunto.
@@ -99,5 +119,7 @@ class TrafficModel(QAbstractTableModel):
         # Avisa a vista para voltar a consultar os dados após mudar o filtro.
         self.beginResetModel()
         self._visible_rows = visible_rows
+        # Um novo filtro começa na primeira página dos resultados completos.
+        self.page_index = 0
         self.endResetModel()
-        return self.rowCount()
+        return self.filtered_count()
