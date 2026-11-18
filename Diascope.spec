@@ -38,7 +38,8 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    # Abre apenas a janela da aplicação, sem uma consola adicional.
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

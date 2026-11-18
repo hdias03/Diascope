@@ -1,9 +1,11 @@
 from pathlib import Path
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import Qt, Slot
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,6 +23,7 @@ from ui.alerts_view import AlertsView
 from ui.capture_worker import CaptureWorker
 from ui.dashboard import Dashboard
 from ui.traffic_view import TrafficView
+from ui.theme import APPLICATION_STYLE
 
 
 # Coordena os controlos da janela, a leitura da captura e a apresentação.
@@ -29,7 +32,9 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("Diascope")
-        self.resize(1200, 700)
+        self.resize(1200, 760)
+        self.setMinimumSize(800, 560)
+        self.setStyleSheet(APPLICATION_STYLE)
 
         # Guarda os registos originais para funcionalidades futuras.
         self.packet_records = []
@@ -47,6 +52,7 @@ class MainWindow(QMainWindow):
         self.capture_worker = None
 
         self.open_button = QPushButton("Open PCAP")
+        self.open_button.setObjectName("OpenCapture")
 
         # Só permite exportar depois de carregar uma captura.
         self.export_packets_button = QPushButton("Export packets CSV")
@@ -64,6 +70,8 @@ class MainWindow(QMainWindow):
         )
 
         self.file_label = QLabel("No capture loaded")
+        self.file_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.file_label.setWordWrap(True)
         self.packet_count_label = QLabel("Packets: 0 / 0")
 
         self.traffic_view = TrafficView()
@@ -89,14 +97,39 @@ class MainWindow(QMainWindow):
         self.port_filter_input.setSpecialValueText("Any")
         self.port_filter_input.setValue(-1)
 
-        # Organiza o botão, o nome do ficheiro e a contagem numa linha.
-        controls_layout = QHBoxLayout()
+        # A identidade da aplicação fica no cabeçalho, disponível em todos os separadores.
+        header = QFrame()
+        header.setObjectName("AppHeader")
+        controls_layout = QHBoxLayout(header)
+        controls_layout.setContentsMargins(22, 12, 22, 12)
+        controls_layout.setSpacing(12)
+        logo = QPixmap(str(Path(__file__).resolve().parents[1] / "assets" / "Diascope_logoprincipal.png"))
+        if not logo.isNull():
+            logo_label = QLabel()
+            logo_label.setPixmap(logo.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio,
+                                             Qt.TransformationMode.SmoothTransformation))
+            controls_layout.addWidget(logo_label)
+        identity = QVBoxLayout()
+        identity.setSpacing(2)
+        brand = QLabel("DIASCOPE")
+        brand.setObjectName("BrandTitle")
+        subtitle = QLabel("NETWORK ANALYSIS")
+        subtitle.setObjectName("BrandSubtitle")
+        identity.addWidget(brand)
+        identity.addWidget(subtitle)
+        controls_layout.addLayout(identity)
+        controls_layout.addStretch()
         controls_layout.addWidget(self.open_button)
         controls_layout.addWidget(self.export_packets_button)
         controls_layout.addWidget(self.export_alerts_button)
-        controls_layout.addWidget(self.file_label)
-        controls_layout.addStretch()
-        controls_layout.addWidget(self.packet_count_label)
+
+        # Nas vistas de detalhe, mantém o ficheiro e a contagem filtrada visíveis.
+        self.capture_context = QWidget()
+        context_layout = QHBoxLayout(self.capture_context)
+        context_layout.setContentsMargins(22, 6, 22, 6)
+        context_layout.addWidget(self.file_label, 1)
+        context_layout.addWidget(self.packet_count_label)
+        self.capture_context.hide()
 
         # Organiza os filtros numa linha separada dos controlos de abertura.
         filters_layout = QHBoxLayout()
@@ -110,7 +143,11 @@ class MainWindow(QMainWindow):
         # Mantém os filtros dentro do separador de tráfego.
         traffic_page = QWidget()
         traffic_layout = QVBoxLayout(traffic_page)
-        traffic_layout.setContentsMargins(0, 0, 0, 0)
+        traffic_layout.setContentsMargins(26, 18, 26, 18)
+        traffic_layout.setSpacing(12)
+        traffic_heading = QLabel("TRAFFIC / PACKET INSPECTION")
+        traffic_heading.setObjectName("Eyebrow")
+        traffic_layout.addWidget(traffic_heading)
         traffic_layout.addLayout(filters_layout)
         traffic_layout.addWidget(self.traffic_view)
 
@@ -133,14 +170,20 @@ class MainWindow(QMainWindow):
             self.alerts_view,
             "Alerts (0)",
         )
+        self.dashboard.evidence_requested.connect(self.show_alert_evidence)
+        self.tabs.currentChanged.connect(lambda index: self.capture_context.setVisible(index != 0))
 
         # Os controlos de abertura e exportação ficam acima dos separadores.
         main_layout = QVBoxLayout()
-        main_layout.addLayout(controls_layout)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        main_layout.addWidget(header)
+        main_layout.addWidget(self.capture_context)
         main_layout.addWidget(self.tabs)
 
         # QMainWindow recebe um widget central que contém o layout.
         central_widget = QWidget()
+        central_widget.setObjectName("AppContent")
         central_widget.setLayout(main_layout)
         self.setCentralWidget(central_widget)
 
@@ -171,6 +214,14 @@ class MainWindow(QMainWindow):
         )
 
         self.statusBar().showMessage("Ready")
+
+    # O resumo apresenta o primeiro alerta na mesma ordem da tabela de evidência.
+    @Slot()
+    def show_alert_evidence(self):
+        if not self.alert_records:
+            return
+        self.tabs.setCurrentIndex(self.alerts_tab_index)
+        self.alerts_view.select_alert(0)
 
     # Permite escolher uma captura e inicia a leitura em segundo plano.
     def open_capture(self):
@@ -269,6 +320,7 @@ class MainWindow(QMainWindow):
             self.capture_statistics,
             len(self.alert_records),
         )
+        self.dashboard.display_capture(file_path, self.alert_records)
 
         self.file_label.setText(
             Path(file_path).name

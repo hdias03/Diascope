@@ -3,6 +3,7 @@ import logging
 from PySide6.QtCore import QThread, Signal
 from scapy.error import Scapy_Exception
 
+from core.app_logging import diagnostic_hint
 from core.detectors import detect_port_scans, detect_syn_activity
 from core.parser import CaptureLimitError, parse_pcap
 from core.statistics import (
@@ -62,11 +63,11 @@ class CaptureWorker(QThread):
         except (OSError, Scapy_Exception, EOFError, CaptureLimitError) as error:
             self.failed.emit(str(error))
 
-        # Regista erros inesperados no terminal e informa a interface.
+        # Regista erros inesperados no ficheiro de diagnóstico e informa a interface.
         except Exception:
             logger.exception("Unexpected error while loading capture")
             self.failed.emit(
-                "An unexpected error occurred. Check the terminal for details."
+                "An unexpected error occurred.\n\n" + diagnostic_hint()
             )
 
         else:

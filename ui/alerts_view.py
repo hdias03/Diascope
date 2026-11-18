@@ -1,12 +1,19 @@
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHeaderView,
+    QLabel,
+    QPlainTextEdit,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 
 # Apresenta os alertas e a evidência que levou à sua criação.
-class AlertsView(QTableWidget):
+class AlertsView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -15,29 +22,96 @@ class AlertsView(QTableWidget):
             "Alert",
             "Source IP",
             "Destination IP",
-            "Evidence",
             "Packets",
             "Interval (s)",
-            "Threshold",
         ]
-
-        self.setColumnCount(len(headers))
-        self.setHorizontalHeaderLabels(headers)
-
-        self.setEditTriggers(
+        self.table = QTableWidget(0, len(headers))
+        self.table.setObjectName("EvidenceTable")
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
-        self.setSelectionBehavior(
+        self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
 
-        self.verticalHeader().setVisible(False)
-        self.setAlternatingRowColors(True)
+        heading = QLabel("DETECTION / EVIDENCE")
+        heading.setObjectName("Eyebrow")
+        self.summary_label = QLabel("Open a capture to inspect detection results.")
+        self.summary_label.setObjectName("Muted")
+        self.summary_label.setWordWrap(True)
+        self.detail_label = QLabel("Selected alert")
+        self.detail_label.setObjectName("SectionTitle")
+        self.evidence_text = QPlainTextEdit()
+        self.evidence_text.setObjectName("AlertEvidence")
+        self.evidence_text.setAccessibleName("Selected alert evidence")
+        self.evidence_text.setReadOnly(True)
+        self.evidence_text.setPlaceholderText("Select an alert to inspect its evidence.")
+
+        detail_panel = QWidget()
+        detail_layout = QVBoxLayout(detail_panel)
+        detail_layout.setContentsMargins(0, 10, 0, 0)
+        detail_layout.addWidget(self.detail_label)
+        detail_layout.addWidget(self.evidence_text)
+
+        # O divisor permite reservar mais espaço para a lista ou para a evidência.
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self.table)
+        splitter.addWidget(detail_panel)
+        splitter.setSizes([240, 260])
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 18, 26, 18)
+        layout.setSpacing(12)
+        layout.addWidget(heading)
+        layout.addWidget(self.summary_label)
+        layout.addWidget(splitter, 1)
+        self.table.itemSelectionChanged.connect(self._show_selected_evidence)
+
+    # Guarda o texto uma vez por alerta; a seleção atualiza o painel acessível.
+    def _show_selected_evidence(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.detail_label.setText("Selected alert")
+            self.evidence_text.clear()
+            return
+        row = rows[0].row()
+        self.detail_label.setText(f"Evidence · alert {row + 1} of {self.table.rowCount()}")
+        self.evidence_text.setPlainText(
+            self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        )
+
+    # Usado também pelo botão de evidência do Overview.
+    def select_alert(self, index):
+        if 0 <= index < self.table.rowCount():
+            self.table.setCurrentCell(index, 0)
+            self.table.selectRow(index)
+            self.table.scrollToItem(self.table.item(index, 0))
+            self.table.setFocus()
 
     # Apresenta os campos comuns e a evidência específica de cada regra.
     def display_alerts(self, alerts):
-        self.clearContents()
-        self.setRowCount(len(alerts))
+        # Impede sinais intermédios de apresentarem dados da captura anterior.
+        blocker = QSignalBlocker(self.table)
+        self.table.clearContents()
+        self.table.setRowCount(len(alerts))
+        self.table.clearSelection()
+        self.evidence_text.clear()
+        self.detail_label.setText("Selected alert")
+        self.summary_label.setText(
+            f"{len(alerts)} alert(s) from the full capture · select a row to inspect the evidence."
+            if alerts else
+            "No alerts generated. The configured rules did not trigger; "
+            "this does not establish that the traffic is safe."
+        )
 
         for row_index, alert in enumerate(alerts):
             # Mede o intervalo dos pacotes que justificaram este alerta.
@@ -94,10 +168,8 @@ class AlertsView(QTableWidget):
                 alert["title"],
                 alert["source_ip"],
                 alert["destination_ip"],
-                observation,
                 alert["packet_count"],
                 f"{duration:.6f}",
-                threshold_text,
             ]
 
             # Permite localizar a evidência pelos números originais dos pacotes.
@@ -108,8 +180,13 @@ class AlertsView(QTableWidget):
 
             evidence = (
                 f"Rule: {alert['title']}\n"
+                f"Severity: {alert['severity']}\n"
+                f"Source IP: {alert['source_ip']}\n"
+                f"Destination IP: {alert['destination_ip']}\n\n"
                 f"Observation: {observation}\n"
                 f"Threshold: {threshold_text}\n"
+                f"Packet count: {alert['packet_count']}\n"
+                f"Observed interval: {duration:.6f} s\n"
                 f"Start timestamp: {alert['start_timestamp']:.6f}\n"
                 f"End timestamp: {alert['end_timestamp']:.6f}\n"
                 f"{rule_details}\n"
@@ -119,13 +196,19 @@ class AlertsView(QTableWidget):
             for column_index, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
 
-                # Mostra os detalhes completos ao passar o rato sobre a célula.
-                item.setToolTip(evidence)
+                item.setToolTip(str(value))
+                if column_index == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, evidence)
+                if column_index >= 4:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-                self.setItem(
+                self.table.setItem(
                     row_index,
                     column_index,
                     item,
                 )
 
-        self.resizeColumnsToContents()
+        self.table.resizeColumnsToContents()
+        blocker.unblock()
+        if alerts:
+            self.select_alert(0)

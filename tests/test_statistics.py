@@ -18,6 +18,9 @@ class StatisticsTests(unittest.TestCase):
                 "duration_seconds": 0.0,
                 "transport_counts": {},
                 "observed_ip_count": 0,
+                "traffic_timeline": {
+                    "bin_edges_seconds": [], "bytes_per_bin": [], "bin_width_seconds": 0.0,
+                },
             },
         )
 

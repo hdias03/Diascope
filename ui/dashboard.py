@@ -1,251 +1,298 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QFormLayout,
-    QHBoxLayout,
-    QLabel,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QBoxLayout, QFrame, QGridLayout, QHeaderView,
+    QLabel, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ui.traffic_charts import ProtocolChart, TimelineChart
 
-# Apresenta um resumo da captura completa.
-class Dashboard(QWidget):
+
+# Apresenta a captura completa; a janela principal coordena a navegação.
+class Dashboard(QScrollArea):
+    evidence_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setObjectName("OverviewScroll")
+        self._compact = None
+        self._metric_widgets = []
+        self.mono_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        content = QWidget()
+        content.setObjectName("OverviewContent")
+        self.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(26, 18, 26, 18)
+        layout.setSpacing(16)
+        heading = QVBoxLayout()
+        heading.setSpacing(5)
+        heading.addWidget(self._label("CAPTURE / ANALYSIS", "Eyebrow"))
+        self.capture_name = self._label("No capture loaded", "CaptureTitle")
+        self.capture_name.setFont(self.mono_font)
+        heading.addWidget(self.capture_name)
+        self.capture_hint = self._label("Open a PCAP to begin your analysis.", "Muted")
+        heading.addWidget(self.capture_hint)
+        layout.addLayout(heading)
 
-        main_layout = QVBoxLayout(self)
-
-        # Organiza o logótipo e a identificação da aplicação lado a lado.
-        header_layout = QHBoxLayout()
-
-        # Este ficheiro está dentro de ui/, por isso parents[1]
-        # corresponde à pasta principal do projeto.
-        project_directory = Path(__file__).resolve().parents[1]
-        logo_path = (
-            project_directory
-            / "assets"
-            / "Diascope_logoprincipal.png"
-        )
-
-        logo_pixmap = QPixmap(str(logo_path))
-
-        # Mostra a imagem apenas se o Qt conseguir carregá-la.
-        if not logo_pixmap.isNull():
-            logo_label = QLabel()
-            logo_label.setPixmap(
-                logo_pixmap.scaled(
-                    112,
-                    112,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-            header_layout.addWidget(logo_label)
-
-        # Agrupa o nome e a descrição numa coluna.
-        identity_layout = QVBoxLayout()
-
-        title_label = QLabel("Diascope")
-
-        # Parte da fonte atual para respeitar o estilo do sistema.
-        title_font = title_label.font()
-        title_font.setPointSize(20)
-        title_font.setBold(True)
-        title_label.setFont(title_font)
-
-        subtitle_label = QLabel(
-            "Network traffic analysis and threat detection"
-        )
-        subtitle_label.setWordWrap(True)
-
-        identity_layout.addWidget(title_label)
-        identity_layout.addWidget(subtitle_label)
-
-        header_layout.addLayout(identity_layout, 1)
-        main_layout.addLayout(header_layout)
-
-        # Explica que os filtros do separador Traffic não alteram este resumo.
-        description = QLabel(
-            "Summary of the full capture. Traffic filters do not "
-            "change these values."
-        )
-        description.setWordWrap(True)
-        main_layout.addWidget(description)
-
-        # Associa cada campo interno ao respetivo nome apresentado.
-        metric_names = {
-            "total_packets": "Total packets:",
-            "total_bytes": "Captured bytes:",
-            "duration_seconds": "Duration (s):",
-            "observed_ip_count": "Observed IPv4 addresses:",
-            "alert_count": "Alerts:",
-        }
-
+        # Uma faixa contínua substitui os cartões e mantém as métricas alinhadas.
+        strip = QFrame()
+        strip.setObjectName("MetricStrip")
+        self.metrics_layout = QGridLayout(strip)
+        self.metrics_layout.setContentsMargins(0, 12, 0, 12)
+        self.metrics_layout.setHorizontalSpacing(18)
+        self.metrics_layout.setVerticalSpacing(14)
         self.metric_labels = {}
-        metrics_layout = QFormLayout()
-
-        for field, title in metric_names.items():
-            # O travessão indica que ainda não foi carregada uma captura.
-            value_label = QLabel("—")
-            self.metric_labels[field] = value_label
-            metrics_layout.addRow(title, value_label)
-
-        main_layout.addLayout(metrics_layout)
-
-        # Um endereço observado não corresponde necessariamente a um dispositivo.
+        for field, title in (
+            ("total_packets", "PACKETS"), ("total_bytes", "CAPTURED BYTES"),
+            ("duration_seconds", "DURATION (s)"),
+            ("observed_ip_count", "IPv4 ADDRESSES"), ("alert_count", "ALERTS"),
+        ):
+            metric = QWidget()
+            metric_layout = QVBoxLayout(metric)
+            metric_layout.setContentsMargins(0, 0, 0, 0)
+            metric_layout.setSpacing(5)
+            metric_layout.addWidget(self._label(title, "Eyebrow"))
+            value = self._label("—", "MetricValue")
+            value.setFont(self.mono_font)
+            metric_layout.addWidget(value)
+            self.metric_labels[field] = value
+            self._metric_widgets.append(metric)
         self.metric_labels["observed_ip_count"].setToolTip(
-            "Distinct source and destination IPv4 addresses, including "
-            "special addresses such as broadcast. This is not a device count."
+            "Distinct source and destination IPv4 addresses, including broadcast. "
+            "This is not a device count."
+        )
+        layout.addWidget(strip)
+
+        self.body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.body_layout.setSpacing(28)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(24)
+        self.source_table = self._create_table(["Source IP", "Packets", "Bytes"])
+        self.port_table = self._create_table(["Port", "Transport", "Packets"])
+        source_section, self.source_empty = self._section(
+            "01   Source IPv4 addresses", "Top 5 by captured bytes", self.source_table,
+        )
+        port_section, self.port_empty = self._section(
+            "02   Destination ports", "Top 5 by packet count", self.port_table,
+        )
+        left_layout.addWidget(source_section)
+        left_layout.addWidget(port_section)
+        left_layout.addStretch()
+        aside = QWidget()
+        aside_layout = QVBoxLayout(aside)
+        aside_layout.setContentsMargins(0, 0, 0, 0)
+        aside_layout.setSpacing(18)
+        self.protocol_table = self._create_table(["Transport", "Packets"])
+        protocol_section, self.protocol_empty = self._section(
+            "Transport protocols", "Full capture", self.protocol_table,
+        )
+        aside_layout.addWidget(protocol_section)
+        summary = QVBoxLayout()
+        summary.setSpacing(10)
+        summary.addWidget(self._label("Alert summary", "SectionTitle"))
+        self.alert_position = self._label("No capture loaded", "Muted")
+        summary.addWidget(self.alert_position)
+        self.alert_frame = QFrame()
+        self.alert_frame.setObjectName("AlertSummary")
+        alert_layout = QVBoxLayout(self.alert_frame)
+        alert_layout.setContentsMargins(12, 12, 12, 12)
+        alert_layout.setSpacing(8)
+        self.alert_severity = self._label("", "AlertSeverity")
+        self.alert_title = self._label("No analysis yet", "SectionTitle")
+        self.alert_pair = self._label("", "AlertPair")
+        self.alert_pair.setFont(self.mono_font)
+        self.alert_observation = self._label("Load a capture to see rule results.", "Muted")
+        for label in (self.alert_severity, self.alert_title, self.alert_pair, self.alert_observation):
+            alert_layout.addWidget(label)
+        self.evidence_button = QPushButton("View evidence  →")
+        self.evidence_button.setEnabled(False)
+        self.evidence_button.clicked.connect(self.evidence_requested.emit)
+        alert_layout.addWidget(self.evidence_button)
+        summary.addWidget(self.alert_frame)
+        aside_layout.addLayout(summary)
+        aside_layout.addStretch()
+        self.body_layout.addWidget(left, 2)
+        self.body_layout.addWidget(aside, 1)
+        layout.addLayout(self.body_layout)
+
+        # Acrescenta os gráficos depois das tabelas, mantendo os valores exatos acessíveis.
+        self.charts_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.charts_layout.setSpacing(28)
+        self.protocol_chart = ProtocolChart()
+        self.timeline_chart = TimelineChart()
+        for title, chart in (
+            ("03   Packets by transport", self.protocol_chart),
+            ("04   Traffic over time", self.timeline_chart),
+        ):
+            section = QWidget()
+            section_layout = QVBoxLayout(section)
+            section_layout.setContentsMargins(0, 0, 0, 0)
+            section_layout.setSpacing(5)
+            section_layout.addWidget(self._label(title, "SectionTitle"))
+            if chart is self.timeline_chart:
+                self.timeline_hint = self._label("Captured bytes grouped by time interval", "Muted")
+                section_layout.addWidget(self.timeline_hint)
+            else:
+                section_layout.addWidget(self._label("Full capture · includes unclassified packets", "Muted"))
+            section_layout.addWidget(chart)
+            self.charts_layout.addWidget(section, 1)
+        layout.addLayout(self.charts_layout)
+        layout.addStretch()
+        layout.addWidget(self._label("Overview uses the full capture, independently of traffic filters.", "Muted"))
+        self._set_alert_style(False)
+        self._arrange_columns()
+
+    # Os nomes de ficheiros e os campos de rede são texto, nunca HTML.
+    def _label(self, text, name):
+        label = QLabel(text)
+        label.setObjectName(name)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        label.setWordWrap(True)
+        return label
+
+    def _create_table(self, headers):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setFont(self.mono_font)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setShowGrid(False)
+        table.setWordWrap(False)
+        table.setFrameShape(QFrame.Shape.NoFrame)
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(34)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        table.setMinimumWidth(0)
+        table.hide()
+        return table
+
+    def _section(self, title, subtitle, table):
+        section = QWidget()
+        box = QVBoxLayout(section)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(5)
+        box.addWidget(self._label(title, "SectionTitle"))
+        box.addWidget(self._label(subtitle, "Muted"))
+        box.addWidget(table)
+        empty = self._label("No capture loaded", "EmptyTable")
+        box.addWidget(empty)
+        return section, empty
+
+    # Em janelas estreitas, usa uma coluna; o scroll evita cortar conteúdo na vertical.
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_columns()
+
+    def _arrange_columns(self):
+        compact = self.viewport().width() < 880
+        if compact == self._compact:
+            return
+        self._compact = compact
+        columns = 3 if compact else 5
+        for column in range(5):
+            self.metrics_layout.setColumnStretch(column, 1 if column < columns else 0)
+        for index, widget in enumerate(self._metric_widgets):
+            self.metrics_layout.addWidget(widget, index // columns, index % columns)
+        self.body_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        self.charts_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )
 
-        main_layout.addWidget(QLabel("Packets by transport protocol"))
-
-        self.protocol_table = QTableWidget()
-        self.protocol_table.setColumnCount(2)
-        self.protocol_table.setHorizontalHeaderLabels(
-            ["Transport", "Packets"]
-        )
-
-        self.protocol_table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
-        )
-        self.protocol_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-
-        self.protocol_table.verticalHeader().setVisible(False)
-        self.protocol_table.setAlternatingRowColors(True)
-        self.protocol_table.horizontalHeader().setStretchLastSection(True)
-
-        main_layout.addWidget(self.protocol_table)
-
-        # Coloca os dois rankings lado a lado.
-        rankings_layout = QHBoxLayout()
-
-        source_layout = QVBoxLayout()
-        source_layout.addWidget(
-            QLabel("Top 5 source IPv4 addresses by captured bytes")
-        )
-
-        self.source_table = self._create_ranking_table(
-            ["Source IP", "Packets", "Captured bytes"]
-        )
-        source_layout.addWidget(self.source_table)
-
-        port_layout = QVBoxLayout()
-        port_layout.addWidget(
-            QLabel("Top 5 destination ports by packet count")
-        )
-
-        self.port_table = self._create_ranking_table(
-            ["Transport", "Destination port", "Packets"]
-        )
-        port_layout.addWidget(self.port_table)
-
-        # Dá o mesmo espaço horizontal às duas tabelas.
-        rankings_layout.addLayout(source_layout, 1)
-        rankings_layout.addLayout(port_layout, 1)
-
-        main_layout.addLayout(rankings_layout)
-
-    # Atualiza o resumo com os resultados calculados fora da interface.
     def display_statistics(self, statistics, alert_count):
         values = {
-            "total_packets": str(statistics["total_packets"]),
-            "total_bytes": str(statistics["total_bytes"]),
-            "duration_seconds": (
-                f"{statistics['duration_seconds']:.6f}"
-            ),
+            "total_packets": f"{statistics['total_packets']:,}",
+            "total_bytes": f"{statistics['total_bytes']:,}",
+            "duration_seconds": f"{statistics['duration_seconds']:.3f}",
             "observed_ip_count": str(statistics["observed_ip_count"]),
             "alert_count": str(alert_count),
         }
-
         for field, text in values.items():
             self.metric_labels[field].setText(text)
-
-        # Ordena por quantidade decrescente e usa o nome para desempatar.
-        protocol_counts = sorted(
-            statistics["transport_counts"].items(),
-            key=lambda item: (-item[1], item[0]),
+        self.metric_labels["duration_seconds"].setToolTip(
+            f"{statistics['duration_seconds']:.6f} seconds"
+        )
+        self._fill_table(self.protocol_table, self.protocol_empty, sorted(
+            statistics["transport_counts"].items(), key=lambda item: (-item[1], item[0]),
+        ), "No packets in this capture.")
+        self._fill_table(self.source_table, self.source_empty, [
+            (row["source_ip"], row["packet_count"], row["total_bytes"])
+            for row in statistics["top_sources"]
+        ], "No source IPv4 addresses available.")
+        self._fill_table(self.port_table, self.port_empty, [
+            (str(row["destination_port"]), row["transport_protocol"], row["packet_count"])
+            for row in statistics["top_destination_ports"]
+        ], "No TCP or UDP destination ports available.")
+        self.protocol_chart.display_counts(statistics["transport_counts"])
+        timeline = statistics["traffic_timeline"]
+        self.timeline_chart.display_timeline(timeline)
+        self.timeline_hint.setText(
+            f"{timeline['bin_width_seconds']:.6g} s intervals · captured bytes, not bytes/s"
+            if timeline["bytes_per_bin"] else "No packets in this capture."
+        )
+        self.timeline_hint.setToolTip(
+            "Intervals start at the earliest packet. Empty intervals contain zero bytes. "
+            "The final interval includes its right endpoint and may extend beyond the last packet."
         )
 
-        # Limpa também os resultados da captura anterior.
-        self.protocol_table.clearContents()
-        self.protocol_table.setRowCount(len(protocol_counts))
-
-        for row_index, (protocol, count) in enumerate(protocol_counts):
-            self.protocol_table.setItem(
-                row_index,
-                0,
-                QTableWidgetItem(protocol),
-            )
-            self.protocol_table.setItem(
-                row_index,
-                1,
-                QTableWidgetItem(str(count)),
-            )
-
-        self.protocol_table.resizeColumnsToContents()
-
-        # Converte os registos em linhas, mantendo a ordem calculada.
-        source_rows = [
-            (
-                record["source_ip"],
-                record["packet_count"],
-                record["total_bytes"],
-            )
-            for record in statistics["top_sources"]
-        ]
-
-        port_rows = [
-            (
-                record["transport_protocol"],
-                record["destination_port"],
-                record["packet_count"],
-            )
-            for record in statistics["top_destination_ports"]
-        ]
-
-        self._fill_ranking_table(self.source_table, source_rows)
-        self._fill_ranking_table(self.port_table, port_rows)
-
-    # Cria uma tabela de ranking com configuração comum.
-    def _create_ranking_table(self, headers):
-        table = QTableWidget()
-
-        table.setColumnCount(len(headers))
-        table.setHorizontalHeaderLabels(headers)
-
-        table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
-        )
-        table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-
-        table.verticalHeader().setVisible(False)
-        table.setAlternatingRowColors(True)
-        table.horizontalHeader().setStretchLastSection(True)
-
-        return table
-
-    # Substitui todas as linhas, incluindo quando o novo ranking está vazio.
-    def _fill_ranking_table(self, table, rows):
+    def _fill_table(self, table, empty_label, rows, empty_text):
         table.clearContents()
         table.setRowCount(len(rows))
-
         for row_index, values in enumerate(rows):
             for column_index, value in enumerate(values):
-                table.setItem(
-                    row_index,
-                    column_index,
-                    QTableWidgetItem(str(value)),
-                )
+                item = QTableWidgetItem(f"{value:,}" if isinstance(value, int) else str(value))
+                item.setToolTip(item.text())
+                if isinstance(value, int):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    table.horizontalHeaderItem(column_index).setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                table.setItem(row_index, column_index, item)
+        table.setFixedHeight(table.horizontalHeader().sizeHint().height() + len(rows) * 34 + 4)
+        table.setVisible(bool(rows))
+        empty_label.setText(empty_text)
+        empty_label.setVisible(not rows)
 
-        table.resizeColumnsToContents()
+    # Mostra o primeiro alerta da lista ordenada; a ligação abre essa mesma linha.
+    def display_capture(self, file_path, alerts):
+        self.capture_name.setText(Path(file_path).name)
+        self.capture_name.setToolTip(str(file_path))
+        self.capture_hint.setText("Offline capture · full capture loaded")
+        self.evidence_button.setEnabled(bool(alerts))
+        self._set_alert_style(bool(alerts))
+        if not alerts:
+            self.alert_position.setText("0 alerts")
+            self.alert_severity.clear()
+            self.alert_title.setText("No alerts generated")
+            self.alert_pair.clear()
+            self.alert_observation.setText(
+                "The configured rules did not trigger. This does not establish that the traffic is safe."
+            )
+            return
+        alert = alerts[0]
+        self.alert_position.setText(f"Showing first of {len(alerts)} alert(s)")
+        self.alert_severity.setText(alert["severity"])
+        self.alert_title.setText(alert["title"])
+        self.alert_pair.setText(f"{alert['source_ip']}\n→ {alert['destination_ip']}")
+        if alert["rule"] == "syn_activity":
+            observation = f"{alert['syn_count']} SYN packets without ACK"
+        else:
+            observation = f"{alert['unique_port_count']} unique destination ports"
+        duration = alert["end_timestamp"] - alert["start_timestamp"]
+        self.alert_observation.setText(f"{observation}\nObserved over {duration:.6f} s")
+
+    def _set_alert_style(self, active):
+        self.alert_frame.setProperty("hasAlert", active)
+        self.alert_frame.style().unpolish(self.alert_frame)
+        self.alert_frame.style().polish(self.alert_frame)

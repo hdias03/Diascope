@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -18,21 +18,31 @@ from ui.traffic_model import TrafficModel
 class TrafficView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._has_packets = None
         self.packet_model = TrafficModel(self)
         self.table = QTableView(self)
+        self.table.setObjectName("EvidenceTable")
         self.table.setModel(self.packet_model)
 
         # Mantém a tabela apenas de leitura e a seleção de linhas completas.
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft)
 
         # Mede apenas uma amostra para definir a largura inicial das colunas.
         self.table.horizontalHeader().setResizeContentsPrecision(100)
 
         self.range_label = QLabel()
+        self.range_label.setObjectName("Muted")
+        self.range_label.setWordWrap(True)
+        self.empty_label = QLabel("Open a capture to inspect its packets.")
+        self.empty_label.setObjectName("EmptyTable")
+        self.empty_label.setWordWrap(True)
         self.first_button = QPushButton("First")
         self.previous_button = QPushButton("Previous")
         self.page_input = QSpinBox()
@@ -44,7 +54,6 @@ class TrafficView(QWidget):
         self.last_button = QPushButton("Last")
 
         navigation = QHBoxLayout()
-        navigation.addWidget(self.range_label)
         navigation.addStretch()
         navigation.addWidget(self.first_button)
         navigation.addWidget(self.previous_button)
@@ -56,7 +65,10 @@ class TrafficView(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.table)
+        layout.setSpacing(10)
+        layout.addWidget(self.empty_label)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self.range_label)
         layout.addLayout(navigation)
 
         # O modelo usa índices a partir de zero; a interface mostra páginas a partir de um.
@@ -102,11 +114,20 @@ class TrafficView(QWidget):
             )
         else:
             self.range_label.setText("No matching packets")
+        self.empty_label.setVisible(count == 0)
         self.table.scrollToTop()
 
     def display_packets(self, packet_records):
+        self._has_packets = bool(len(packet_records))
+        self.empty_label.setText("This capture contains no packets.")
         self.packet_model.set_packets(packet_records)
         self.table.resizeColumnsToContents()
+
+        # Reserva larguras úteis sem percorrer a captura completa para medir células.
+        samples = {1: "-999999.999999", 2: "255.255.255.255", 3: "255.255.255.255"}
+        for column, sample in samples.items():
+            width = self.table.fontMetrics().horizontalAdvance(sample) + 24
+            self.table.setColumnWidth(column, max(self.table.columnWidth(column), width))
 
         # Reserva espaço para o número original do último pacote da captura completa.
         number_width = self.table.fontMetrics().horizontalAdvance(
@@ -116,6 +137,13 @@ class TrafficView(QWidget):
 
     # Devolve a contagem de todos os resultados, independentemente da página aberta.
     def apply_filters(self, ip_filter, transport_filter, port_filter):
+        self.empty_label.setText(
+            "No packets match these filters. Adjust the IP, transport or port to see other packets."
+            if self._has_packets else (
+                "Open a capture to inspect its packets." if self._has_packets is None
+                else "This capture contains no packets."
+            )
+        )
         return self.packet_model.apply_filters(
             ip_filter, transport_filter, port_filter,
         )

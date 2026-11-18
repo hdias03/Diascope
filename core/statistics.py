@@ -1,5 +1,31 @@
 # Usa Pandas para organizar e agregar os registos produzidos pelo parser.
+import math
+
 import pandas as pd
+
+
+# Agrupa bytes em intervalos regulares, sem criar um ponto gráfico por pacote.
+def calculate_traffic_timeline(packet_records):
+    if not packet_records:
+        return {"bin_edges_seconds": [], "bytes_per_bin": [], "bin_width_seconds": 0.0}
+
+    # O primeiro instante cronológico é a referência, mesmo em capturas fora de ordem.
+    start = min(packet["timestamp"] for packet in packet_records)
+    end = max(packet["timestamp"] for packet in packet_records)
+    duration = end - start
+    width = max(1.0, duration / 120)
+    count = max(1, min(120, math.ceil(duration / width)))
+    totals = [0] * count
+    for packet in packet_records:
+        # Os intervalos são [início, fim); o último inclui também o extremo final.
+        index = min(count - 1, int((packet["timestamp"] - start) / width))
+        totals[index] += packet["length_bytes"]
+
+    return {
+        "bin_edges_seconds": [index * width for index in range(count + 1)],
+        "bytes_per_bin": totals,
+        "bin_width_seconds": width,
+    }
 
 
 # Calcula um resumo da captura sem depender da interface ou do ficheiro original.
@@ -12,6 +38,7 @@ def calculate_statistics(packet_records):
             "duration_seconds": 0.0,
             "transport_counts": {},
             "observed_ip_count": 0,
+            "traffic_timeline": calculate_traffic_timeline(packet_records),
         }
 
     # Converte a lista de dicionários numa tabela: uma linha por pacote.
@@ -45,6 +72,7 @@ def calculate_statistics(packet_records):
         "duration_seconds": float(last_timestamp - first_timestamp),
         "transport_counts": transport_counts,
         "observed_ip_count": int(observed_ip_count),
+        "traffic_timeline": calculate_traffic_timeline(packet_records),
     }
 
 
