@@ -3,9 +3,12 @@ import math
 
 import pandas as pd
 
+from core.processing import check_cancellation
+
 
 # Agrupa bytes em intervalos regulares, sem criar um ponto gráfico por pacote.
-def calculate_traffic_timeline(packet_records):
+def calculate_traffic_timeline(packet_records, *, cancel_requested=None):
+    check_cancellation(cancel_requested)
     if not packet_records:
         return {"bin_edges_seconds": [], "bytes_per_bin": [], "bin_width_seconds": 0.0}
 
@@ -16,11 +19,14 @@ def calculate_traffic_timeline(packet_records):
     width = max(1.0, duration / 120)
     count = max(1, min(120, math.ceil(duration / width)))
     totals = [0] * count
-    for packet in packet_records:
+    for packet_index, packet in enumerate(packet_records):
+        if packet_index % 1024 == 0:
+            check_cancellation(cancel_requested)
         # Os intervalos são [início, fim); o último inclui também o extremo final.
         index = min(count - 1, int((packet["timestamp"] - start) / width))
         totals[index] += packet["length_bytes"]
 
+    check_cancellation(cancel_requested)
     return {
         "bin_edges_seconds": [index * width for index in range(count + 1)],
         "bytes_per_bin": totals,
@@ -29,7 +35,8 @@ def calculate_traffic_timeline(packet_records):
 
 
 # Calcula um resumo da captura sem depender da interface ou do ficheiro original.
-def calculate_statistics(packet_records):
+def calculate_statistics(packet_records, *, cancel_requested=None):
+    check_cancellation(cancel_requested)
     # Devolve um resultado consistente quando não existem pacotes.
     if not packet_records:
         return {
@@ -43,6 +50,8 @@ def calculate_statistics(packet_records):
 
     # Converte a lista de dicionários numa tabela: uma linha por pacote.
     dataframe = pd.DataFrame(packet_records)
+    # Operações Pandas terminam normalmente; o cancelamento é verificado entre elas.
+    check_cancellation(cancel_requested)
 
     # Usa os extremos temporais, mesmo que os pacotes estejam fora de ordem.
     first_timestamp = dataframe["timestamp"].min()
@@ -55,6 +64,7 @@ def calculate_statistics(packet_records):
         .value_counts()
         .to_dict()
     )
+    check_cancellation(cancel_requested)
 
     # Reúne os endereços de origem e destino numa única sequência.
     ip_addresses = pd.concat(
@@ -64,6 +74,7 @@ def calculate_statistics(packet_records):
 
     # Exclui valores ausentes e conta cada endereço apenas uma vez.
     observed_ip_count = ip_addresses.dropna().nunique()
+    check_cancellation(cancel_requested)
 
     # Converte os resultados numéricos para tipos nativos do Python.
     return {
@@ -72,12 +83,15 @@ def calculate_statistics(packet_records):
         "duration_seconds": float(last_timestamp - first_timestamp),
         "transport_counts": transport_counts,
         "observed_ip_count": int(observed_ip_count),
-        "traffic_timeline": calculate_traffic_timeline(packet_records),
+        "traffic_timeline": calculate_traffic_timeline(
+            packet_records, cancel_requested=cancel_requested,
+        ),
     }
 
 
 # Calcula os principais IPs de origem e portas de destino da captura.
-def calculate_traffic_rankings(packet_records, limit=5):
+def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None):
+    check_cancellation(cancel_requested)
     if limit < 1:
         raise ValueError("limit must be at least 1.")
 
@@ -89,6 +103,7 @@ def calculate_traffic_rankings(packet_records, limit=5):
         }
 
     dataframe = pd.DataFrame(packet_records)
+    check_cancellation(cancel_requested)
 
     # Agrupa os pacotes pelo IP de origem.
     # size conta os pacotes; sum soma os bytes capturados.
@@ -112,6 +127,7 @@ def calculate_traffic_rankings(packet_records, limit=5):
         )
         .head(limit)
     )
+    check_cancellation(cancel_requested)
 
     # Considera apenas portas disponíveis em pacotes TCP ou UDP.
     port_packets = dataframe.loc[
@@ -139,6 +155,7 @@ def calculate_traffic_rankings(packet_records, limit=5):
         )
         .head(limit)
     )
+    check_cancellation(cancel_requested)
 
     # Converte as linhas do Pandas em dicionários com tipos Python.
     top_sources = [

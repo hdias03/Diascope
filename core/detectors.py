@@ -1,11 +1,15 @@
 from collections import Counter, defaultdict, deque
 
+from core.processing import check_cancellation
+
 
 # Deteta muitos contactos com portas diferentes do mesmo destino.
 def detect_port_scans(
     packet_records,
     port_threshold=20,
     window_seconds=10.0,
+    *,
+    cancel_requested=None,
 ):
     # Impede configurações que não fazem sentido para esta regra.
     if port_threshold < 1:
@@ -25,12 +29,16 @@ def detect_port_scans(
 
     # Ordena por tempo sem alterar a lista original.
     # Guarda também o número original para localizar o pacote na tabela.
+    check_cancellation(cancel_requested)
     indexed_packets = sorted(
         enumerate(packet_records, start=1),
         key=lambda item: item[1]["timestamp"],
     )
 
-    for packet_number, packet in indexed_packets:
+    for iteration, (packet_number, packet) in enumerate(indexed_packets):
+        # Verifica também pacotes ignorados pela regra, sem consultar a cada campo.
+        if iteration % 256 == 0:
+            check_cancellation(cancel_requested)
         source_ip = packet["source_ip"]
         destination_ip = packet["destination_ip"]
         destination_port = packet["destination_port"]
@@ -93,6 +101,7 @@ def detect_port_scans(
 
             alerted_pairs.add(pair)
 
+    check_cancellation(cancel_requested)
     return alerts
 
 
@@ -101,6 +110,8 @@ def detect_syn_activity(
     packet_records,
     syn_threshold=100,
     window_seconds=10.0,
+    *,
+    cancel_requested=None,
 ):
     # Valida os parâmetros antes de analisar a captura.
     if syn_threshold < 1:
@@ -116,12 +127,15 @@ def detect_syn_activity(
     alerted_pairs = set()
 
     # Ordena por tempo e preserva a numeração original dos pacotes.
+    check_cancellation(cancel_requested)
     indexed_packets = sorted(
         enumerate(packet_records, start=1),
         key=lambda item: item[1]["timestamp"],
     )
 
-    for packet_number, packet in indexed_packets:
+    for iteration, (packet_number, packet) in enumerate(indexed_packets):
+        if iteration % 256 == 0:
+            check_cancellation(cancel_requested)
         source_ip = packet["source_ip"]
         destination_ip = packet["destination_ip"]
         flags = packet["tcp_flags"]
@@ -182,4 +196,5 @@ def detect_syn_activity(
 
             alerted_pairs.add(pair)
 
+    check_cancellation(cancel_requested)
     return alerts

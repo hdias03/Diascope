@@ -1,0 +1,265 @@
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication
+from scapy.all import Ether, IP, TCP, wrpcap
+
+from core.detectors import detect_port_scans, detect_syn_activity
+from core.parser import extract_packet_info, parse_pcap
+from core.processing import CaptureCancelled
+from core.statistics import (
+    calculate_statistics, calculate_traffic_rankings, calculate_traffic_timeline,
+)
+from ui.capture_worker import CaptureWorker
+from ui.main_window import MainWindow
+
+
+def packet_records(count=3):
+    return [dict(
+        timestamp=index / 100, length_bytes=54,
+        source_ip="192.0.2.1", destination_ip="192.0.2.2",
+        transport_protocol="TCP", source_port=50000,
+        destination_port=index % 21 + 1, tcp_flags=2,
+    ) for index in range(count)]
+
+
+class CaptureReadingTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "capture.pcap"
+        packet = (
+            Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+            / IP(src="192.0.2.1", dst="192.0.2.2") / TCP(sport=50000, dport=443)
+        )
+        wrpcap(str(self.path), [packet] * 3)
+
+    def test_progress_reports_initial_and_final_counts_without_changing_records(self):
+        counts = []
+        records = parse_pcap(self.path, progress_callback=counts.append)
+        self.assertEqual(counts[0], 0)
+        self.assertEqual(counts[-1], 3)
+        self.assertEqual(counts, sorted(counts))
+        self.assertEqual(records, parse_pcap(self.path))
+
+    # Leitura cancelada fecha o ficheiro e nunca devolve os primeiros pacotes como resultado.
+    def test_cancelling_during_reading_closes_file(self):
+        cancelled = Event()
+
+        def extract_and_cancel(packet):
+            result = extract_packet_info(packet)
+            cancelled.set()
+            return result
+
+        with self.path.open("rb") as stream:
+            with (
+                patch("core.parser.open", return_value=stream),
+                patch("core.parser.extract_packet_info", side_effect=extract_and_cancel) as extract,
+            ):
+                with self.assertRaises(CaptureCancelled):
+                    parse_pcap(self.path, cancel_requested=cancelled.is_set)
+            self.assertTrue(stream.closed)
+            self.assertEqual(extract.call_count, 1)
+
+    def test_cancel_before_reading_does_not_open_file(self):
+        with patch("core.parser.open") as open_file:
+            with self.assertRaises(CaptureCancelled):
+                parse_pcap(self.path, cancel_requested=lambda: True)
+        open_file.assert_not_called()
+
+
+class AnalysisCancellationTests(unittest.TestCase):
+    # Inclui pacotes ignorados pelas regras: estes também têm de permitir cancelar.
+    def test_detectors_cancel_during_iteration(self):
+        records = [dict(row, source_ip=None) for row in packet_records(600)]
+        for detector in (detect_port_scans, detect_syn_activity):
+            with self.subTest(detector=detector.__name__):
+                checkpoints = 0
+
+                def cancel_requested():
+                    nonlocal checkpoints
+                    checkpoints += 1
+                    return checkpoints == 3
+
+                with self.assertRaises(CaptureCancelled):
+                    detector(records, cancel_requested=cancel_requested)
+
+    def test_timeline_cancels_during_aggregation(self):
+        checkpoints = 0
+
+        def cancel_requested():
+            nonlocal checkpoints
+            checkpoints += 1
+            return checkpoints == 3
+
+        with self.assertRaises(CaptureCancelled):
+            calculate_traffic_timeline(packet_records(2000), cancel_requested=cancel_requested)
+
+    def test_statistics_and_rankings_honour_cancellation_after_dataframe_creation(self):
+        import pandas as pd
+
+        dataframe_class = pd.DataFrame
+        for function in (calculate_statistics, calculate_traffic_rankings):
+            with self.subTest(function=function.__name__):
+                cancelled = Event()
+
+                def create_dataframe(*args, **kwargs):
+                    result = dataframe_class(*args, **kwargs)
+                    cancelled.set()
+                    return result
+
+                with patch("core.statistics.pd.DataFrame", side_effect=create_dataframe):
+                    with self.assertRaises(CaptureCancelled):
+                        function(packet_records(), cancel_requested=cancelled.is_set)
+
+
+class CaptureWorkerProgressTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([
+            "capture-loading-tests", "-platform", "offscreen",
+        ])
+
+    def test_success_reports_all_analysis_stages_and_complete_results(self):
+        worker = CaptureWorker("capture.pcap")
+        stages, results = [], []
+        worker.progress.connect(lambda stage, count: stages.append((stage, count)))
+        worker.loaded.connect(lambda *args: results.append(args))
+        records = packet_records(101)
+
+        def read_capture(path, *, progress_callback, cancel_requested):
+            progress_callback(0)
+            progress_callback(len(records))
+            return records
+
+        with patch("ui.capture_worker.parse_pcap", side_effect=read_capture):
+            worker.run()
+        self.assertEqual(stages, [
+            ("Reading capture", 0), ("Reading capture", 101),
+            ("Detecting port scans", 101), ("Detecting SYN activity", 101),
+            ("Calculating statistics", 101), ("Calculating rankings", 101),
+        ])
+        self.assertEqual(len(results), 1)
+        self.assertIs(results[0][1], records)
+        self.assertEqual(len(results[0][2]), 2)
+        self.assertEqual(results[0][3]["total_packets"], 101)
+
+    def test_cancel_at_each_analysis_stage_never_emits_results_or_failure(self):
+        for target_stage in (
+            "Detecting port scans", "Detecting SYN activity",
+            "Calculating statistics", "Calculating rankings",
+        ):
+            with self.subTest(stage=target_stage):
+                worker = CaptureWorker("capture.pcap")
+                cancellations, results, failures = [], [], []
+                worker.cancelled.connect(lambda: cancellations.append(True))
+                worker.loaded.connect(lambda *args: results.append(args))
+                worker.failed.connect(failures.append)
+                worker.progress.connect(
+                    lambda stage, count: worker.cancel() if stage == target_stage else None
+                )
+                with patch("ui.capture_worker.parse_pcap", return_value=packet_records()):
+                    worker.run()
+                self.assertEqual(cancellations, [True])
+                self.assertEqual(results, [])
+                self.assertEqual(failures, [])
+
+    # Executa uma thread real com uma pausa controlada, sem depender da velocidade do PC.
+    def test_cancel_from_ui_thread_finishes_background_worker(self):
+        entered, release = Event(), Event()
+        worker = CaptureWorker("capture.pcap")
+        cancellations, results = [], []
+        worker.cancelled.connect(lambda: cancellations.append(True))
+        worker.loaded.connect(lambda *args: results.append(args))
+
+        def held_read(path, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("Test did not release capture reading")
+            return packet_records()
+
+        with patch("ui.capture_worker.parse_pcap", side_effect=held_read):
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                worker.cancel()
+            finally:
+                release.set()
+                self.assertTrue(worker.wait(5000))
+        self.app.processEvents()
+        self.assertEqual(cancellations, [True])
+        self.assertEqual(results, [])
+
+
+class CaptureLoadingWindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([
+            "capture-loading-window-tests", "-platform", "offscreen",
+        ])
+
+    def setUp(self):
+        self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.records = packet_records()
+        self.statistics = calculate_statistics(self.records)
+        self.statistics.update(calculate_traffic_rankings(self.records))
+
+    def start_loading(self):
+        with (
+            patch("ui.main_window.QFileDialog.getOpenFileName", return_value=("new.pcap", "")),
+            patch.object(CaptureWorker, "start"),
+        ):
+            self.window.open_capture()
+
+    # Cobre sinais de progresso, erro e sucesso já na fila quando o utilizador cancela.
+    def test_late_results_after_cancel_preserve_previous_capture_and_restore_controls(self):
+        window = self.window
+        window.on_capture_loaded("previous.pcap", self.records, [], self.statistics)
+        self.start_loading()
+        self.assertFalse(window.loading_panel.isHidden())
+        self.assertFalse(window.open_button.isEnabled())
+        self.assertFalse(window.export_packets_button.isEnabled())
+        window.on_loading_progress("Reading capture", 1234)
+        self.assertIn("1,234 packets read", window.loading_label.text())
+        window.cancel_button.click()
+        self.assertFalse(window.cancel_button.isEnabled())
+        window.on_loading_progress("Calculating statistics", 9999)
+        self.assertIn("Cancelling", window.loading_label.text())
+        window.on_capture_loaded("new.pcap", [], [], calculate_statistics([]))
+        with patch("ui.main_window.QMessageBox.warning") as warning:
+            window.on_capture_failed("Queued error")
+        warning.assert_not_called()
+        self.assertIs(window.packet_records, self.records)
+        self.assertEqual(window.capture_path, Path("previous.pcap"))
+        self.assertEqual(window.dashboard.metric_labels["total_packets"].text(), "3")
+        window.on_loading_finished()
+        self.assertTrue(window.loading_panel.isHidden())
+        self.assertIsNone(window.capture_worker)
+        self.assertTrue(window.open_button.isEnabled())
+        self.assertTrue(window.export_packets_button.isEnabled())
+        self.assertIn("previous capture kept", window.statusBar().currentMessage())
+
+        # Uma nova tentativa repõe o cancelamento e aceita uma captura completa.
+        self.start_loading()
+        self.assertTrue(window.cancel_button.isEnabled())
+        window.on_capture_loaded("new.pcap", self.records, [], self.statistics)
+        window.on_loading_finished()
+        self.assertEqual(window.capture_path, Path("new.pcap"))
+        self.assertIn("Capture loaded", window.statusBar().currentMessage())
+
+    def test_cancel_without_previous_capture_keeps_exports_disabled(self):
+        self.start_loading()
+        self.window.cancel_loading()
+        self.window.on_loading_finished()
+        self.assertIsNone(self.window.capture_path)
+        self.assertFalse(self.window.export_packets_button.isEnabled())
+        self.assertFalse(self.window.export_alerts_button.isEnabled())
+        self.assertIn("no capture loaded", self.window.statusBar().currentMessage())
+
+
+if __name__ == "__main__":
+    unittest.main()

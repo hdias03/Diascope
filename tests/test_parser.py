@@ -1,4 +1,6 @@
 # Usa o framework de testes nativo do Python e diretórios temporários.
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +112,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(results[1]["length_bytes"], 54)
         self.assertAlmostEqual(results[0]["timestamp"], 1700000000.25)
         self.assertAlmostEqual(results[1]["timestamp"], 1700000000.50)
+
+    # Arranca o Python de ambas as formas para detetar erros de importação no terminal.
+    def test_cli_reads_capture_as_script_and_module(self):
+        capture_path = self.temp_path / "cli.pcap"
+        wrpcap(str(capture_path), [self.udp_packet])
+        project_root = Path(__file__).resolve().parents[1]
+        for entry_point in (["core/parser.py"], ["-m", "core.parser"]):
+            with self.subTest(entry_point=entry_point):
+                result = subprocess.run(
+                    [sys.executable, "-B", *entry_point, str(capture_path), "--packet", "1"],
+                    cwd=project_root, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Total packets: 1", result.stdout)
+                self.assertIn("'source_port': 53000", result.stdout)
 
     # Garante que quem chama a função consegue distinguir um ficheiro inexistente de outros erros.
     def test_missing_capture_raises_file_not_found(self):

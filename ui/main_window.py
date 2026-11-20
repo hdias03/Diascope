@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QTabWidget,
@@ -50,6 +51,7 @@ class MainWindow(QMainWindow):
 
         # Mantém a tarefa acessível enquanto a thread está em execução.
         self.capture_worker = None
+        self._cancel_requested = False
 
         self.open_button = QPushButton("Open PCAP")
         self.open_button.setObjectName("OpenCapture")
@@ -123,6 +125,25 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self.export_packets_button)
         controls_layout.addWidget(self.export_alerts_button)
 
+        # Uma linha própria evita apertar os botões do cabeçalho em janelas pequenas.
+        self.loading_panel = QWidget()
+        loading_layout = QHBoxLayout(self.loading_panel)
+        loading_layout.setContentsMargins(22, 6, 22, 6)
+        self.loading_label = QLabel()
+        self.loading_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.loading_label.setWordWrap(True)
+        self.loading_indicator = QProgressBar()
+        self.loading_indicator.setRange(0, 0)
+        self.loading_indicator.setTextVisible(False)
+        self.loading_indicator.setFixedWidth(100)
+        self.loading_indicator.setAccessibleName("Capture analysis in progress")
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.clicked.connect(self.cancel_loading)
+        loading_layout.addWidget(self.loading_label, 1)
+        loading_layout.addWidget(self.loading_indicator)
+        loading_layout.addWidget(self.cancel_button)
+        self.loading_panel.hide()
+
         # Nas vistas de detalhe, mantém o ficheiro e a contagem filtrada visíveis.
         self.capture_context = QWidget()
         context_layout = QHBoxLayout(self.capture_context)
@@ -178,6 +199,7 @@ class MainWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
         main_layout.addWidget(header)
+        main_layout.addWidget(self.loading_panel)
         main_layout.addWidget(self.capture_context)
         main_layout.addWidget(self.tabs)
 
@@ -240,6 +262,12 @@ class MainWindow(QMainWindow):
         if not file_path:
             return
 
+        self._cancel_requested = False
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.setText("Cancel")
+        self.loading_label.setText("Reading capture · 0 packets read")
+        self.loading_panel.show()
+
         # Mostra o estado de carregamento e impede pedidos simultâneos.
         self.open_button.setEnabled(False)
 
@@ -266,6 +294,8 @@ class MainWindow(QMainWindow):
         self.capture_worker.failed.connect(
             self.on_capture_failed
         )
+        self.capture_worker.progress.connect(self.on_loading_progress)
+        self.capture_worker.cancelled.connect(self.on_capture_cancelled)
 
         # finished é emitido pelo QThread, quer a leitura tenha sucesso ou falhe.
         self.capture_worker.finished.connect(
@@ -279,6 +309,32 @@ class MainWindow(QMainWindow):
 
         # Inicia a nova thread; chamar run() diretamente não faria isso.
         self.capture_worker.start()
+
+    # O pedido é cooperativo: nunca força a destruição de uma thread em execução.
+    @Slot()
+    def cancel_loading(self):
+        if self.capture_worker is None or self._cancel_requested:
+            return
+        self._cancel_requested = True
+        self.capture_worker.cancel()
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setText("Cancelling...")
+        self.loading_label.setText("Cancelling · waiting for the current operation to finish")
+        self.statusBar().showMessage("Cancelling capture analysis...")
+
+    @Slot(str, int)
+    def on_loading_progress(self, stage, packet_count):
+        # Sinais já na fila não devem substituir a indicação de cancelamento.
+        if self.capture_worker is None or self._cancel_requested:
+            return
+        self.loading_label.setText(f"{stage} · {packet_count:,} packets read")
+
+    @Slot()
+    def on_capture_cancelled(self):
+        self.statusBar().showMessage(
+            "Loading cancelled — previous capture kept"
+            if self.capture_path is not None else "Loading cancelled — no capture loaded"
+        )
 
     # Aplica os filtros atuais e apresenta a contagem visível e total.
     @Slot()
@@ -302,6 +358,12 @@ class MainWindow(QMainWindow):
         alerts,
         statistics,
     ):
+        # Cobre o clique em Cancel após o worker emitir o resultado, mas antes de o Qt o entregar.
+        if self._cancel_requested:
+            self.on_capture_cancelled()
+            return
+        # A partir daqui os resultados completos são apresentados numa única atualização.
+        self.cancel_button.setEnabled(False)
         self.packet_records = packet_records
         self.alert_records = alerts
         self.capture_statistics = statistics
@@ -345,6 +407,9 @@ class MainWindow(QMainWindow):
     # Apresenta a falha sem substituir os dados da captura anterior.
     @Slot(str)
     def on_capture_failed(self, message):
+        if self._cancel_requested:
+            self.on_capture_cancelled()
+            return
         self.statusBar().showMessage(
             "Capture could not be loaded"
         )
@@ -358,7 +423,11 @@ class MainWindow(QMainWindow):
     # Repõe os controlos depois de a thread terminar.
     @Slot()
     def on_loading_finished(self):
+        if self._cancel_requested:
+            self.on_capture_cancelled()
         self.capture_worker = None
+        self._cancel_requested = False
+        self.loading_panel.hide()
         self.open_button.setText(
             "Open PCAP"
         )
@@ -478,8 +547,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Capture loading",
-                "Please wait for the capture to finish loading "
-                "before closing Diascope.",
+                "Wait for loading to finish, or click Cancel and wait "
+                "for cancellation before closing Diascope.",
             )
 
             return

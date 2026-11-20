@@ -2,6 +2,13 @@
 import argparse
 import os
 import sys
+from time import monotonic
+
+# Ao executar este ficheiro diretamente, o Python procura os módulos na pasta core.
+if __name__ == "__main__" and __spec__ is None:
+    from processing import check_cancellation
+else:
+    from core.processing import check_cancellation
 
 # Importa as funções necessárias do Scapy para ler capturas e trabalhar com IPv4, TCP e UDP.
 from scapy.all import IP, TCP, UDP, PcapReader
@@ -60,8 +67,12 @@ def extract_packet_info(packet):
 
 
 # Lê uma captura e reúne a informação extraída de todos os pacotes.
-def parse_pcap(file_path):
+def parse_pcap(file_path, *, progress_callback=None, cancel_requested=None):
     parsed_packets = []
+    check_cancellation(cancel_requested)
+    last_progress = monotonic()
+    if progress_callback is not None:
+        progress_callback(0)
 
     # O with exterior fecha o ficheiro mesmo se a criação do leitor falhar.
     # Isto evita deixar capturas inválidas bloqueadas no Windows.
@@ -77,6 +88,8 @@ def parse_pcap(file_path):
             # Lê um pacote de cada vez, em vez de guardar todos os objetos Scapy.
             # Conserva apenas os campos usados pela análise, interface e exportação.
             for packet in reader:
+                # Sai pelos contextos with, fechando o ficheiro sem devolver dados parciais.
+                check_cancellation(cancel_requested)
                 # Aceita exatamente o limite; o pacote seguinte rejeita a análise completa.
                 # Não devolve uma amostra que possa produzir estatísticas ou alertas incompletos.
                 if len(parsed_packets) >= MAX_CAPTURE_PACKETS:
@@ -87,7 +100,15 @@ def parse_pcap(file_path):
                 packet_info = extract_packet_info(packet)
                 parsed_packets.append(packet_info)
 
+                # Limita os sinais para não sobrecarregar a interface em capturas grandes.
+                if progress_callback is not None and monotonic() - last_progress >= 0.1:
+                    progress_callback(len(parsed_packets))
+                    last_progress = monotonic()
+
     # Os registos continuam completos e na ordem original da captura.
+    check_cancellation(cancel_requested)
+    if progress_callback is not None:
+        progress_callback(len(parsed_packets))
     return parsed_packets
 
 
