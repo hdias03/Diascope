@@ -1,4 +1,8 @@
+import csv
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -41,6 +45,90 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.window.tabs.currentIndex(), self.window.alerts_tab_index)
         self.assertEqual(self.window.alerts_view.table.currentRow(), 0)
         self.assertIn(alerts[0]["title"], self.window.alerts_view.evidence_text.toPlainText())
+
+    # A numeração da evidência continua a referir-se ao PCAP mesmo com pacotes intercalados.
+    def test_alert_packets_navigation_and_filters(self):
+        window = self.window
+        records = self.records.copy()
+        records.insert(1, dict(records[0], transport_protocol="UDP", source_ip="192.0.2.3"))
+        alerts = detect_port_scans(records) + detect_syn_activity(records)
+        self.load(records, alerts)
+        model = window.traffic_view.packet_model
+        window.transport_filter_input.setCurrentText("UDP")
+        window.dashboard.evidence_button.click()
+        window.alerts_view.view_packets_button.click()
+        self.assertEqual(window.tabs.currentIndex(), window.traffic_tab_index)
+        self.assertEqual(window.packet_count_label.text(), "Packets: 21 / 102")
+        self.assertEqual([model.data(model.index(i, 0)) for i in range(21)],
+                         [str(n) for n in [1, *range(3, 23)]])
+        window.port_filter_input.setValue(1)
+        self.assertEqual(model.filtered_count(), 1)
+        window.tabs.setCurrentIndex(window.alerts_tab_index)
+        window.alerts_view.select_alert(1)
+        window.alerts_view.view_packets_button.click()
+        self.assertEqual(model.filtered_count(), 101)
+        self.assertIn("High SYN Activity", window.evidence_label.text())
+        window.transport_filter_input.setCurrentText("UDP")
+        self.assertEqual(model.filtered_count(), 0)
+        window.show_all_button.click()
+        self.assertEqual(window.packet_count_label.text(), "Packets: 102 / 102")
+        self.assertTrue(window.evidence_panel.isHidden())
+        self.assertEqual(model.data(model.index(1, 0)), "2")
+
+    def test_reloading_while_viewing_evidence_discards_old_packet_numbers(self):
+        self.load(self.records, detect_port_scans(self.records))
+        self.window.alerts_view.view_packets_button.click()
+        self.load(self.records[:2], [])
+        self.assertTrue(self.window.evidence_panel.isHidden())
+        self.assertFalse(self.window.alerts_view.view_packets_button.isEnabled())
+        self.assertEqual(self.window.packet_count_label.text(), "Packets: 2 / 2")
+
+    # A exportação usa os pacotes originais mesmo com lacunas e um filtro sem resultados.
+    def test_export_evidence_keeps_original_numbers_and_ignores_manual_filter(self):
+        records = self.records.copy()
+        records.insert(0, dict(records[0], source_ip="192.0.2.99"))
+        alerts = detect_port_scans(records)
+        self.load(records, alerts)
+        self.window.alerts_view.view_packets_button.click()
+        self.window.transport_filter_input.setCurrentText("UDP")
+        self.assertEqual(self.window.traffic_view.packet_model.filtered_count(), 0)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("ui.main_window.QFileDialog") as dialog,
+            patch("ui.main_window.QMessageBox.information"),
+        ):
+            path = Path(directory) / "evidence.csv"
+            dialog.return_value.selectedFiles.return_value = [str(path)]
+            self.window.export_evidence_button.click()
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+        self.assertEqual([int(row["packet_number"]) for row in rows], list(range(2, 23)))
+        self.assertEqual([int(row["destination_port"]) for row in rows], list(range(1, 22)))
+
+    def test_switch_host_ranking_after_capture_replacement(self):
+        dashboard = self.window.dashboard
+        self.load(self.records, [])
+        dashboard.host_direction.setCurrentText("Destination")
+        self.assertEqual(dashboard.source_table.item(0, 0).text(), "192.0.2.2")
+        self.load([], [])
+        self.assertEqual(dashboard.source_table.rowCount(), 0)
+        self.load(self.records[:1], [])
+        dashboard.host_direction.setCurrentText("Source")
+        self.assertEqual(dashboard.source_table.item(0, 0).text(), "192.0.2.1")
+
+    def test_enter_applies_pending_ip_filter_and_scope_switch_cancels_it(self):
+        w = self.window
+        self.load(self.records, detect_port_scans(self.records))
+        w.ip_filter_input.setText("192.0.2.99")
+        self.assertTrue(w.ip_filter_timer.isActive())
+        self.assertEqual(w.traffic_view.packet_model.filtered_count(), 101)
+        w.ip_filter_input.returnPressed.emit()
+        self.assertFalse(w.ip_filter_timer.isActive())
+        self.assertEqual(w.traffic_view.packet_model.filtered_count(), 0)
+        w.ip_filter_input.setText("192.0.2.")
+        w.alerts_view.view_packets_button.click()
+        self.assertFalse(w.ip_filter_timer.isActive())
+        self.assertEqual(w.traffic_view.packet_model.filtered_count(), 21)
 
     # Trocar para uma captura vazia limpa os valores e o alerta antigo.
     def test_empty_capture_clears_previous_summary(self):

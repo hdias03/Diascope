@@ -22,12 +22,13 @@ def make_packet(**overrides):
 
 
 class TrafficRankingsTests(unittest.TestCase):
-    # Uma captura vazia produz duas listas vazias.
+    # Uma captura vazia produz rankings vazios.
     def test_empty_capture(self):
         self.assertEqual(
             calculate_traffic_rankings([]),
             {
                 "top_sources": [],
+                "top_destinations": [],
                 "top_destination_ports": [],
             },
         )
@@ -64,6 +65,9 @@ class TrafficRankingsTests(unittest.TestCase):
         )
 
         # A análise não deve modificar os dados originais.
+        self.assertEqual(result["top_destinations"], [
+            {"destination_ip": "192.0.2.20", "packet_count": 4, "total_bytes": 1800},
+        ])
         self.assertEqual(packets, original_packets)
 
     # Distingue TCP de UDP, inclui a porta zero e ignora campos indisponíveis.
@@ -164,6 +168,7 @@ class TrafficRankingsTests(unittest.TestCase):
             calculate_traffic_rankings(packets),
             {
                 "top_sources": [],
+                "top_destinations": [],
                 "top_destination_ports": [],
             },
         )

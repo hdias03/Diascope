@@ -1,6 +1,7 @@
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Slot
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -42,6 +43,7 @@ class MainWindow(QMainWindow):
 
         # Guarda os alertas da captura completa.
         self.alert_records = []
+        self.evidence_alert_index = None
 
         # None distingue a ausência de captura de uma captura vazia.
         self.capture_statistics = None
@@ -169,6 +171,22 @@ class MainWindow(QMainWindow):
         traffic_heading = QLabel("TRAFFIC / PACKET INSPECTION")
         traffic_heading.setObjectName("Eyebrow")
         traffic_layout.addWidget(traffic_heading)
+        self.evidence_panel = QWidget()
+        evidence_layout = QHBoxLayout(self.evidence_panel)
+        evidence_layout.setContentsMargins(0, 0, 0, 0)
+        self.evidence_label = QLabel()
+        self.evidence_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.evidence_label.setWordWrap(True)
+        evidence_layout.addWidget(self.evidence_label, 1)
+        self.export_evidence_button = QPushButton("Export evidence CSV")
+        self.export_evidence_button.setToolTip("Export every packet in this alert’s evidence.")
+        self.export_evidence_button.clicked.connect(self.export_evidence)
+        evidence_layout.addWidget(self.export_evidence_button)
+        self.show_all_button = QPushButton("Show all packets")
+        self.show_all_button.clicked.connect(self.show_all_packets)
+        evidence_layout.addWidget(self.show_all_button)
+        self.evidence_panel.hide()
+        traffic_layout.addWidget(self.evidence_panel)
         traffic_layout.addLayout(filters_layout)
         traffic_layout.addWidget(self.traffic_view)
 
@@ -181,7 +199,7 @@ class MainWindow(QMainWindow):
             "Overview",
         )
 
-        self.tabs.addTab(
+        self.traffic_tab_index = self.tabs.addTab(
             traffic_page,
             "Traffic",
         )
@@ -192,6 +210,7 @@ class MainWindow(QMainWindow):
             "Alerts (0)",
         )
         self.dashboard.evidence_requested.connect(self.show_alert_evidence)
+        self.alerts_view.packets_requested.connect(self.show_alert_packets)
         self.tabs.currentChanged.connect(lambda index: self.capture_context.setVisible(index != 0))
 
         # Os controlos de abertura e exportação ficam acima dos separadores.
@@ -223,9 +242,13 @@ class MainWindow(QMainWindow):
         )
 
         # Atualiza as linhas visíveis sempre que um dos filtros muda.
-        self.ip_filter_input.textChanged.connect(
-            self.apply_filters
-        )
+        # Agrupa as teclas de um endereço numa só pesquisa. Enter aplica-o de imediato.
+        self.ip_filter_timer = QTimer(self)
+        self.ip_filter_timer.setSingleShot(True)
+        self.ip_filter_timer.setInterval(250)
+        self.ip_filter_timer.timeout.connect(self.apply_filters)
+        self.ip_filter_input.textChanged.connect(self.schedule_ip_filter)
+        self.ip_filter_input.returnPressed.connect(self.apply_filters)
 
         self.transport_filter_input.currentTextChanged.connect(
             self.apply_filters
@@ -244,6 +267,40 @@ class MainWindow(QMainWindow):
             return
         self.tabs.setCurrentIndex(self.alerts_tab_index)
         self.alerts_view.select_alert(0)
+
+    @Slot(int)
+    def show_alert_packets(self, index):
+        alert = self.alert_records[index]
+        self.evidence_alert_index = index
+        self._set_packet_scope(alert["packet_numbers"])
+        self.evidence_label.setText(
+            f"Alert {index + 1} · {alert['title']} · "
+            f"{alert['source_ip']} → {alert['destination_ip']}"
+        )
+        self.evidence_panel.show()
+        self.tabs.setCurrentIndex(self.traffic_tab_index)
+        self.traffic_view.table.setFocus()
+
+    @Slot()
+    def show_all_packets(self):
+        self.evidence_alert_index = None
+        self._set_packet_scope(None)
+        self.evidence_panel.hide()
+        self.traffic_view.table.setFocus()
+
+    # Ao mudar de conjunto, limpa os filtros sem recalcular a tabela três vezes.
+    def _set_packet_scope(self, packet_numbers):
+        self.ip_filter_timer.stop()
+        with (
+            QSignalBlocker(self.ip_filter_input),
+            QSignalBlocker(self.transport_filter_input),
+            QSignalBlocker(self.port_filter_input),
+        ):
+            self.ip_filter_input.clear()
+            self.transport_filter_input.setCurrentText("All")
+            self.port_filter_input.setValue(-1)
+        count = self.traffic_view.packet_model.set_evidence_packets(packet_numbers)
+        self._update_packet_count(count)
 
     # Permite escolher uma captura e inicia a leitura em segundo plano.
     def open_capture(self):
@@ -275,6 +332,7 @@ class MainWindow(QMainWindow):
         self.export_packets_button.setEnabled(False)
         self.export_alerts_button.setEnabled(False)
 
+        self.export_evidence_button.setEnabled(False)
         self.open_button.setText("Loading...")
 
         self.statusBar().showMessage(
@@ -336,15 +394,26 @@ class MainWindow(QMainWindow):
             if self.capture_path is not None else "Loading cancelled — no capture loaded"
         )
 
+    @Slot(str)
+    def schedule_ip_filter(self, text):
+        if text:
+            self.ip_filter_timer.start()
+        else:
+            self.apply_filters()
+
     # Aplica os filtros atuais e apresenta a contagem visível e total.
     @Slot()
     def apply_filters(self):
+        self.ip_filter_timer.stop()
         visible_count = self.traffic_view.apply_filters(
             self.ip_filter_input.text().strip(),
             self.transport_filter_input.currentText(),
             self.port_filter_input.value(),
         )
 
+        self._update_packet_count(visible_count)
+
+    def _update_packet_count(self, visible_count):
         self.packet_count_label.setText(
             f"Packets: {visible_count} / {len(self.packet_records)}"
         )
@@ -368,6 +437,8 @@ class MainWindow(QMainWindow):
         self.alert_records = alerts
         self.capture_statistics = statistics
         self.capture_path = Path(file_path)
+        self.evidence_alert_index = None
+        self.evidence_panel.hide()
 
         # Atualiza as três vistas com resultados da mesma captura.
         self.traffic_view.display_packets(
@@ -428,6 +499,7 @@ class MainWindow(QMainWindow):
         self.capture_worker = None
         self._cancel_requested = False
         self.loading_panel.hide()
+        self.export_evidence_button.setEnabled(True)
         self.open_button.setText(
             "Open PCAP"
         )
@@ -453,8 +525,19 @@ class MainWindow(QMainWindow):
     def export_alerts(self):
         self._export_csv("alert", self.alert_records, export_alerts_csv)
 
+    @Slot()
+    def export_evidence(self):
+        index = self.evidence_alert_index
+        if index is None or self.capture_worker is not None:
+            return
+        # As linhas visíveis podem ter outros filtros. O CSV refere-se ao alerta completo.
+        alert = self.alert_records[index]
+        writer = partial(export_packets_csv, packet_numbers=sorted(alert["packet_numbers"]))
+        self._export_csv("packet", self.packet_records, writer,
+                         filename_suffix=f"alert_{index + 1}_{alert['rule']}_evidence")
+
     # Partilha o diálogo e as proteções entre as duas exportações.
-    def _export_csv(self, record_name, records, export_function):
+    def _export_csv(self, record_name, records, export_function, *, filename_suffix=None):
         # Protege também chamadas diretas ao método.
         if self.capture_path is None or self.capture_worker is not None:
             return
@@ -468,9 +551,8 @@ class MainWindow(QMainWindow):
         dialog.setDefaultSuffix("csv")
 
         # Exemplo: 2.pcap sugere 2_packets.csv ou 2_alerts.csv.
-        dialog.selectFile(
-            f"{self.capture_path.stem}_{record_name}s.csv"
-        )
+        suffix = filename_suffix or f"{record_name}s"
+        dialog.selectFile(f"{self.capture_path.stem}_{suffix}.csv")
 
         try:
             # Cancelar termina sem gravar ficheiros.

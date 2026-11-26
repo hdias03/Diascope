@@ -89,7 +89,18 @@ def calculate_statistics(packet_records, *, cancel_requested=None):
     }
 
 
-# Calcula os principais IPs de origem e portas de destino da captura.
+# A mesma ordenação por bytes permite comparar quem enviou e quem recebeu tráfego.
+def _rank_addresses(dataframe, field, limit):
+    summary = (
+        dataframe.groupby(field, as_index=False)
+        .agg(packet_count=("length_bytes", "size"), total_bytes=("length_bytes", "sum"))
+        .sort_values(["total_bytes", field], ascending=[False, True])
+        .head(limit)
+    )
+    return summary.to_dict("records")
+
+
+# Calcula os principais IPs de origem, IPs de destino e portas de destino.
 def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None):
     check_cancellation(cancel_requested)
     if limit < 1:
@@ -99,34 +110,16 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
     if not packet_records:
         return {
             "top_sources": [],
+            "top_destinations": [],
             "top_destination_ports": [],
         }
 
     dataframe = pd.DataFrame(packet_records)
     check_cancellation(cancel_requested)
 
-    # Agrupa os pacotes pelo IP de origem.
-    # size conta os pacotes; sum soma os bytes capturados.
-    source_summary = (
-        dataframe
-        .dropna(subset=["source_ip"])
-        .groupby("source_ip", as_index=False)
-        .agg(
-            packet_count=("length_bytes", "size"),
-            total_bytes=("length_bytes", "sum"),
-        )
-    )
-
-    # Mostra primeiro quem enviou mais bytes.
-    # Em caso de empate, ordena pelo texto do IP para manter consistência.
-    source_summary = (
-        source_summary
-        .sort_values(
-            ["total_bytes", "source_ip"],
-            ascending=[False, True],
-        )
-        .head(limit)
-    )
+    top_sources = _rank_addresses(dataframe, "source_ip", limit)
+    check_cancellation(cancel_requested)
+    top_destinations = _rank_addresses(dataframe, "destination_ip", limit)
     check_cancellation(cancel_requested)
 
     # Considera apenas portas disponíveis em pacotes TCP ou UDP.
@@ -157,16 +150,6 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
     )
     check_cancellation(cancel_requested)
 
-    # Converte as linhas do Pandas em dicionários com tipos Python.
-    top_sources = [
-        {
-            "source_ip": row.source_ip,
-            "packet_count": int(row.packet_count),
-            "total_bytes": int(row.total_bytes),
-        }
-        for row in source_summary.itertuples(index=False)
-    ]
-
     # Converte a porta para int porque valores ausentes podem provocar
     # uma representação numérica com casas decimais no DataFrame.
     top_destination_ports = [
@@ -180,5 +163,6 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
 
     return {
         "top_sources": top_sources,
+        "top_destinations": top_destinations,
         "top_destination_ports": top_destination_ports,
     }

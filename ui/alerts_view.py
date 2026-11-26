@@ -1,9 +1,11 @@
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
+    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
+    QPushButton,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -14,6 +16,8 @@ from PySide6.QtWidgets import (
 
 # Apresenta os alertas e a evidência que levou à sua criação.
 class AlertsView(QWidget):
+    packets_requested = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -59,7 +63,13 @@ class AlertsView(QWidget):
         detail_panel = QWidget()
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.setContentsMargins(0, 10, 0, 0)
-        detail_layout.addWidget(self.detail_label)
+        detail_header = QHBoxLayout()
+        detail_header.addWidget(self.detail_label, 1)
+        self.view_packets_button = QPushButton("View packets")
+        self.view_packets_button.setEnabled(False)
+        self.view_packets_button.clicked.connect(self._request_selected_packets)
+        detail_header.addWidget(self.view_packets_button)
+        detail_layout.addLayout(detail_header)
         detail_layout.addWidget(self.evidence_text)
 
         # O divisor permite reservar mais espaço para a lista ou para a evidência.
@@ -79,6 +89,7 @@ class AlertsView(QWidget):
     # Guarda o texto uma vez por alerta; a seleção atualiza o painel acessível.
     def _show_selected_evidence(self):
         rows = self.table.selectionModel().selectedRows()
+        self.view_packets_button.setEnabled(bool(rows))
         if not rows:
             self.detail_label.setText("Selected alert")
             self.evidence_text.clear()
@@ -88,6 +99,12 @@ class AlertsView(QWidget):
         self.evidence_text.setPlainText(
             self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
         )
+
+    # Envia a linha selecionada; a janela já tem o alerta e os números originais.
+    def _request_selected_packets(self):
+        rows = self.table.selectionModel().selectedRows()
+        if rows:
+            self.packets_requested.emit(rows[0].row())
 
     # Usado também pelo botão de evidência do Overview.
     def select_alert(self, index):
@@ -104,6 +121,7 @@ class AlertsView(QWidget):
         self.table.clearContents()
         self.table.setRowCount(len(alerts))
         self.table.clearSelection()
+        self.view_packets_button.setEnabled(False)
         self.evidence_text.clear()
         self.detail_label.setText("Selected alert")
         self.summary_label.setText(
@@ -119,9 +137,15 @@ class AlertsView(QWidget):
                 alert["end_timestamp"]
                 - alert["start_timestamp"]
             )
+            elapsed = f"{duration:.6f}".rstrip("0").rstrip(".")
 
             # O port scan conta portas de destino diferentes.
             if alert["rule"] == "port_scan":
+                explanation = (
+                    f"{alert['source_ip']} contacted {alert['unique_port_count']} different ports "
+                    f"on {alert['destination_ip']} in {elapsed} s. The limit is "
+                    f"{alert['port_threshold']} distinct ports in {alert['window_seconds']:g} s."
+                )
                 observation = (
                     f"{alert['unique_port_count']} unique destination ports"
                 )
@@ -142,6 +166,11 @@ class AlertsView(QWidget):
 
             # A atividade SYN conta pacotes, mesmo que usem a mesma porta.
             elif alert["rule"] == "syn_activity":
+                explanation = (
+                    f"{alert['source_ip']} sent {alert['syn_count']} SYN packets without ACK "
+                    f"to {alert['destination_ip']} in {elapsed} s. The limit is "
+                    f"{alert['syn_threshold']} such packets in {alert['window_seconds']:g} s."
+                )
                 observation = (
                     f"{alert['syn_count']} SYN packets without ACK"
                 )
@@ -179,6 +208,7 @@ class AlertsView(QWidget):
             )
 
             evidence = (
+                f"{explanation}\n\n"
                 f"Rule: {alert['title']}\n"
                 f"Severity: {alert['severity']}\n"
                 f"Source IP: {alert['source_ip']}\n"

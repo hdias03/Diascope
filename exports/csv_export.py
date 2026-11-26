@@ -38,7 +38,10 @@ ALERT_COLUMNS = (
 
 
 # Exporta os registos recebidos e devolve a quantidade de pacotes escritos.
-def export_packets_csv(file_path, packet_records):
+def export_packets_csv(file_path, packet_records, *, packet_numbers=None):
+    # A evidência usa números do PCAP, mesmo quando existem lacunas entre eles.
+    if packet_numbers is None:
+        packet_numbers = range(1, len(packet_records) + 1)
     # newline="" evita linhas vazias adicionais no Windows.
     # utf-8-sig ajuda programas como o Excel a reconhecer a codificação.
     with open(
@@ -55,10 +58,8 @@ def export_packets_csv(file_path, packet_records):
         # Escreve os nomes das colunas mesmo quando não existem pacotes.
         writer.writeheader()
 
-        for packet_number, packet in enumerate(
-            packet_records,
-            start=1,
-        ):
+        for packet_number in packet_numbers:
+            packet = packet_records[packet_number - 1]
             # Mantém a numeração e a ordem dos registos recebidos.
             row = {
                 "packet_number": packet_number,
@@ -71,7 +72,7 @@ def export_packets_csv(file_path, packet_records):
             # O módulo csv escreve None como uma célula vazia.
             writer.writerow(row)
 
-    return len(packet_records)
+    return len(packet_numbers)
 
 
 # Exporta todos os alertas recebidos, incluindo a evidência usada na deteção.

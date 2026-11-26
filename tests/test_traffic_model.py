@@ -3,7 +3,7 @@ import unittest
 
 from PySide6.QtCore import QModelIndex, Qt
 
-from ui.traffic_model import TrafficModel
+from ui.traffic_model import TrafficModel, format_tcp_flags
 
 
 class TrafficModelTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class TrafficModelTests(unittest.TestCase):
     def test_display_values_and_headers(self):
         self.assertEqual(self.displayed_row(0), [
             "1", "0.000000", "192.0.2.1", "192.0.2.2", "TCP",
-            "50000", "80", "54", "2",
+            "50000", "80", "54", "SYN",
         ])
         self.assertEqual(self.displayed_row(2), [
             "3", "1.500000", "—", "—", "—", "—", "—", "42", "—",
@@ -39,6 +39,15 @@ class TrafficModelTests(unittest.TestCase):
             self.model.headerData(column, Qt.Orientation.Horizontal)
             for column in range(9)
         ], list(TrafficModel.HEADERS))
+
+    def test_tcp_flag_combinations_and_missing_values(self):
+        for value, expected in (
+            (2, "SYN"), (18, "SYN, ACK"), (16, "ACK"),
+            (0x1FF, "FIN, SYN, RST, PSH, ACK, URG, ECE, CWR, AE"),
+            (0, "No flags"), (None, "—"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(format_tcp_flags(value), expected)
 
     # O filtro não renumera pacotes nem passa a contar o tempo a partir do resultado.
     def test_filter_preserves_original_number_and_time(self):

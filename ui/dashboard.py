@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QBoxLayout, QFrame, QGridLayout, QHeaderView,
+    QAbstractItemView, QBoxLayout, QComboBox, QFrame, QGridLayout, QHeaderView, QLayout,
     QLabel, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -43,6 +43,8 @@ class Dashboard(QScrollArea):
         strip = QFrame()
         strip.setObjectName("MetricStrip")
         self.metrics_layout = QGridLayout(strip)
+        # A grelha precisa de altura para duas filas na disposição compacta.
+        self.metrics_layout.setVerticalSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.metrics_layout.setContentsMargins(0, 12, 0, 12)
         self.metrics_layout.setHorizontalSpacing(18)
         self.metrics_layout.setVerticalSpacing(14)
@@ -56,8 +58,11 @@ class Dashboard(QScrollArea):
             metric_layout = QVBoxLayout(metric)
             metric_layout.setContentsMargins(0, 0, 0, 0)
             metric_layout.setSpacing(5)
-            metric_layout.addWidget(self._label(title, "Eyebrow"))
+            caption = self._label(title, "Eyebrow")
+            caption.setWordWrap(False)
+            metric_layout.addWidget(caption)
             value = self._label("—", "MetricValue")
+            value.setWordWrap(False)
             value.setFont(self.mono_font)
             metric_layout.addWidget(value)
             self.metric_labels[field] = value
@@ -77,8 +82,14 @@ class Dashboard(QScrollArea):
         self.source_table = self._create_table(["Source IP", "Packets", "Bytes"])
         self.port_table = self._create_table(["Port", "Transport", "Packets"])
         source_section, self.source_empty = self._section(
-            "01   Source IPv4 addresses", "Top 5 by captured bytes", self.source_table,
+            "01   IPv4 addresses", "Top 5 by captured bytes", self.source_table,
         )
+        self.host_direction = QComboBox()
+        self.host_direction.setAccessibleName("IPv4 address ranking direction")
+        self.host_direction.addItems(["Source", "Destination"])
+        source_section.layout().insertWidget(2, self.host_direction, 0, Qt.AlignmentFlag.AlignLeft)
+        self.host_rankings = {}
+        self.host_direction.currentTextChanged.connect(self._display_host_ranking)
         port_section, self.port_empty = self._section(
             "02   Destination ports", "Top 5 by packet count", self.port_table,
         )
@@ -226,10 +237,10 @@ class Dashboard(QScrollArea):
         self._fill_table(self.protocol_table, self.protocol_empty, sorted(
             statistics["transport_counts"].items(), key=lambda item: (-item[1], item[0]),
         ), "No packets in this capture.")
-        self._fill_table(self.source_table, self.source_empty, [
-            (row["source_ip"], row["packet_count"], row["total_bytes"])
-            for row in statistics["top_sources"]
-        ], "No source IPv4 addresses available.")
+        self.host_rankings = {
+            "Source": statistics["top_sources"], "Destination": statistics["top_destinations"],
+        }
+        self._display_host_ranking(self.host_direction.currentText())
         self._fill_table(self.port_table, self.port_empty, [
             (str(row["destination_port"]), row["transport_protocol"], row["packet_count"])
             for row in statistics["top_destination_ports"]
@@ -245,6 +256,16 @@ class Dashboard(QScrollArea):
             "Intervals start at the earliest packet. Empty intervals contain zero bytes. "
             "The final interval includes its right endpoint and may extend beyond the last packet."
         )
+
+    def _display_host_ranking(self, direction):
+        self.source_table.horizontalHeaderItem(0).setText(f"{direction} IP")
+        if not self.host_rankings:
+            return
+        field = f"{direction.lower()}_ip"
+        rows = [(host[field], host["packet_count"], host["total_bytes"])
+                for host in self.host_rankings[direction]]
+        self._fill_table(self.source_table, self.source_empty, rows,
+                         f"No {direction.lower()} IPv4 addresses available.")
 
     def _fill_table(self, table, empty_label, rows, empty_text):
         table.clearContents()

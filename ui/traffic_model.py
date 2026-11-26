@@ -1,6 +1,22 @@
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 
+TCP_FLAG_NAMES = (
+    (0x01, "FIN"), (0x02, "SYN"), (0x04, "RST"), (0x08, "PSH"),
+    (0x10, "ACK"), (0x20, "URG"), (0x40, "ECE"), (0x80, "CWR"),
+    (0x100, "AE"),
+)
+
+
+def format_tcp_flags(value):
+    if value is None:
+        return "—"
+    if value == 0:
+        return "No flags"
+    # Cada bit pode estar ativo em simultâneo com outros (18 = SYN + ACK).
+    return ", ".join(name for mask, name in TCP_FLAG_NAMES if value & mask)
+
+
 # Fornece texto à tabela apenas quando o Qt pede uma célula.
 class TrafficModel(QAbstractTableModel):
     PAGE_SIZE = 1000
@@ -19,6 +35,7 @@ class TrafficModel(QAbstractTableModel):
 
         # None significa mostrar tudo, sem criar uma lista extra de índices.
         self._visible_rows = None
+        self._evidence_rows = None
         self.page_index = 0
 
     # Conta todos os resultados do filtro, não apenas os da página atual.
@@ -72,7 +89,10 @@ class TrafficModel(QAbstractTableModel):
             first_timestamp = self._packet_records[0]["timestamp"]
             return f'{packet["timestamp"] - first_timestamp:.6f}'
 
-        value = packet[self.FIELDS[column]]
+        field = self.FIELDS[column]
+        value = packet[field]
+        if field == "tcp_flags":
+            return format_tcp_flags(value)
         return "—" if value is None else str(value)
 
     # Partilha os registos existentes; não copia dicionários nem cria células Qt.
@@ -80,6 +100,7 @@ class TrafficModel(QAbstractTableModel):
         self.beginResetModel()
         self._packet_records = packet_records
         self._visible_rows = None
+        self._evidence_rows = None
         self.page_index = 0
         self.endResetModel()
 
@@ -92,15 +113,26 @@ class TrafficModel(QAbstractTableModel):
         self.page_index = page_index
         self.endResetModel()
 
-    # Guarda apenas os índices que correspondem aos três filtros em conjunto.
+    # Os detetores fornecem números a partir de 1, por ordem temporal.
+    # Mantém a ordem do ficheiro mesmo quando os timestamps estão fora de ordem.
+    def set_evidence_packets(self, packet_numbers):
+        self._evidence_rows = (
+            None if packet_numbers is None
+            else sorted(number - 1 for number in packet_numbers)
+        )
+        return self.apply_filters("", "All", -1)
+
+    # Os filtros manuais procuram dentro da evidência se houver um alerta aberto.
     def apply_filters(self, ip_filter, transport_filter, port_filter):
-        visible_rows = None
+        visible_rows = self._evidence_rows
         if ip_filter or transport_filter != "All" or port_filter != -1:
             expected_transport = (
                 None if transport_filter == "Unclassified" else transport_filter
             )
+            candidates = range(len(self._packet_records)) if visible_rows is None else visible_rows
             visible_rows = []
-            for row, packet in enumerate(self._packet_records):
+            for row in candidates:
+                packet = self._packet_records[row]
                 if ip_filter and ip_filter not in (
                     packet["source_ip"], packet["destination_ip"],
                 ):
