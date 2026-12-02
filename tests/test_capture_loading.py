@@ -1,13 +1,15 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QDialogButtonBox
 from scapy.all import Ether, IP, TCP, wrpcap
 
-from core.detectors import detect_port_scans, detect_syn_activity
+from core.detectors import DEFAULT_SETTINGS, detect_port_scans, detect_syn_activity
 from core.parser import extract_packet_info, parse_pcap
 from core.processing import CaptureCancelled
 from core.statistics import (
@@ -259,6 +261,87 @@ class CaptureLoadingWindowTests(unittest.TestCase):
         self.assertFalse(self.window.export_packets_button.isEnabled())
         self.assertFalse(self.window.export_alerts_button.isEnabled())
         self.assertIn("no capture loaded", self.window.statusBar().currentMessage())
+
+    # Opera os mesmos botões que o utilizador, sem depender de ficheiros privados.
+    def edit_settings(self, action, *, restore=False, **values):
+        def interact():
+            dialog = self.app.activeModalWidget()
+            buttons = dialog.findChild(QDialogButtonBox)
+            if restore:
+                buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
+            for name, value in values.items():
+                getattr(dialog, name).setValue(value)
+            buttons.button(action).click()
+
+        QTimer.singleShot(0, interact)
+        self.window.alerts_view.settings_button.click()
+
+    def test_custom_settings_apply_to_future_captures_and_reset_is_a_draft(self):
+        window = self.window
+        apply = QDialogButtonBox.StandardButton.Apply
+        self.edit_settings(apply, port_threshold=2, port_window=0.025, syn_threshold=1, syn_window=0.005)
+        custom = replace(DEFAULT_SETTINGS, port_threshold=2, port_window_seconds=0.025,
+                         syn_threshold=1, syn_window_seconds=0.005)
+        self.assertEqual(window.detection_settings, custom)
+        self.edit_settings(QDialogButtonBox.StandardButton.Cancel, restore=True)
+        self.assertEqual(window.detection_settings, custom)
+        self.start_loading()
+        with patch("ui.capture_worker.parse_pcap", return_value=self.records):
+            window.capture_worker.run()
+        window.on_loading_finished()
+        self.assertEqual([alert["rule"] for alert in window.alert_records], ["port_scan"])
+        self.assertEqual(window.alert_records[0]["window_seconds"], 0.025)
+
+    def test_reanalysis_updates_evidence_and_overview_at_strict_threshold(self):
+        window = self.window
+        records = packet_records(101)
+        self.start_loading()
+        with patch("ui.capture_worker.parse_pcap", return_value=records):
+            window.capture_worker.run()
+        window.on_loading_finished()
+        self.assertEqual([alert["rule"] for alert in window.alert_records], ["port_scan", "syn_activity"])
+        statistics = window.capture_statistics
+        window.show_alert_packets(0)
+        with (
+            patch.object(CaptureWorker, "start"),
+            patch("ui.capture_worker.parse_pcap") as read,
+            patch("ui.capture_worker.calculate_statistics") as recalculate,
+        ):
+            self.edit_settings(QDialogButtonBox.StandardButton.Apply, port_threshold=21)
+            self.assertFalse(window.alerts_view.settings_button.isEnabled())
+            window.capture_worker.run()
+            window.on_loading_finished()
+            self.assertEqual([alert["rule"] for alert in window.alert_records], ["syn_activity"])
+            self.assertIsNone(window.evidence_alert_index)
+            self.assertEqual(window.dashboard.metric_labels["alert_count"].text(), "1")
+            self.assertEqual(window.tabs.tabText(window.alerts_tab_index), "Alerts (1)")
+            self.edit_settings(QDialogButtonBox.StandardButton.Apply, restore=True)
+            window.capture_worker.run()
+            window.on_loading_finished()
+            read.assert_not_called()
+            recalculate.assert_not_called()
+        self.assertEqual(window.detection_settings, DEFAULT_SETTINGS)
+        self.assertEqual(len(window.alert_records), 2)
+        self.assertIs(window.capture_statistics, statistics)
+        self.assertIs(window.packet_records, records)
+
+    def test_reanalysis_failure_and_late_cancellation_preserve_settings(self):
+        window = self.window
+        previous_alerts = []
+        window.on_capture_loaded("previous.pcap", self.records, previous_alerts, self.statistics)
+        with patch.object(CaptureWorker, "start"):
+            self.edit_settings(QDialogButtonBox.StandardButton.Apply, port_threshold=1)
+            with patch("ui.main_window.QMessageBox.warning"):
+                window.on_capture_failed("Analysis failed")
+            window.on_loading_finished()
+            self.assertEqual(window.detection_settings, DEFAULT_SETTINGS)
+            self.edit_settings(QDialogButtonBox.StandardButton.Apply, port_threshold=1)
+            window.cancel_loading()
+            window.on_alerts_updated([{}])
+            window.on_loading_finished()
+        self.assertIs(window.alert_records, previous_alerts)
+        self.assertEqual(window.detection_settings, DEFAULT_SETTINGS)
+        self.assertTrue(window.alerts_view.settings_button.isEnabled())
 
 
 if __name__ == "__main__":

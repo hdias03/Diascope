@@ -286,10 +286,14 @@ class Dashboard(QScrollArea):
         empty_label.setVisible(not rows)
 
     # Mostra o primeiro alerta da lista ordenada; a ligação abre essa mesma linha.
-    def display_capture(self, file_path, alerts):
-        self.capture_name.setText(Path(file_path).name)
+    def display_capture(self, file_path, alerts, *, live=False):
+        self.capture_name.setText(str(file_path) if live else Path(file_path).name)
         self.capture_name.setToolTip(str(file_path))
-        self.capture_hint.setText("Offline capture · full capture loaded")
+        self.capture_hint.setText("Live capture · session complete" if live else "Offline capture · full capture loaded")
+        self.display_detection_results(alerts)
+
+    def display_detection_results(self, alerts):
+        self.metric_labels["alert_count"].setText(str(len(alerts)))
         self.evidence_button.setEnabled(bool(alerts))
         self._set_alert_style(bool(alerts))
         if not alerts:

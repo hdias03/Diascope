@@ -3,11 +3,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Slot
 from PySide6.QtGui import QPixmap
+from scapy.error import Scapy_Exception
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -20,10 +23,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.detectors import DEFAULT_SETTINGS
 from exports.csv_export import export_alerts_csv, export_packets_csv
 from ui.alerts_view import AlertsView
 from ui.capture_worker import CaptureWorker
 from ui.dashboard import Dashboard
+from ui.detection_settings import DetectionSettingsDialog
+from ui.live_capture import MAX_LIVE_PACKETS, MAX_LIVE_SECONDS, LiveCaptureWorker, capture_interfaces
 from ui.traffic_view import TrafficView
 from ui.theme import APPLICATION_STYLE
 
@@ -54,9 +60,13 @@ class MainWindow(QMainWindow):
         # Mantém a tarefa acessível enquanto a thread está em execução.
         self.capture_worker = None
         self._cancel_requested = False
+        self.detection_settings = DEFAULT_SETTINGS
+        self._pending_settings = None
 
         self.open_button = QPushButton("Open PCAP")
         self.open_button.setObjectName("OpenCapture")
+        self.live_button = QPushButton("Live capture")
+        self.live_button.clicked.connect(self.start_live_capture)
 
         # Só permite exportar depois de carregar uma captura.
         self.export_packets_button = QPushButton("Export packets CSV")
@@ -80,6 +90,7 @@ class MainWindow(QMainWindow):
 
         self.traffic_view = TrafficView()
         self.alerts_view = AlertsView()
+        self.alerts_view.settings_button.clicked.connect(self.edit_detection_settings)
         self.dashboard = Dashboard()
 
         # Permite procurar um endereço IP exato na origem ou no destino.
@@ -124,6 +135,7 @@ class MainWindow(QMainWindow):
         controls_layout.addLayout(identity)
         controls_layout.addStretch()
         controls_layout.addWidget(self.open_button)
+        controls_layout.addWidget(self.live_button)
         controls_layout.addWidget(self.export_packets_button)
         controls_layout.addWidget(self.export_alerts_button)
 
@@ -141,10 +153,18 @@ class MainWindow(QMainWindow):
         self.loading_indicator.setAccessibleName("Capture analysis in progress")
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self.cancel_loading)
+        self.stop_button = QPushButton("Stop and analyse")
+        self.stop_button.clicked.connect(self.stop_live_capture)
+        self.stop_button.hide()
         loading_layout.addWidget(self.loading_label, 1)
         loading_layout.addWidget(self.loading_indicator)
+        loading_layout.addWidget(self.stop_button)
         loading_layout.addWidget(self.cancel_button)
         self.loading_panel.hide()
+        self.live_preview = QLabel()
+        self.live_preview.setContentsMargins(22, 0, 22, 6)
+        self.live_preview.setTextFormat(Qt.TextFormat.PlainText)
+        self.live_preview.hide()
 
         # Nas vistas de detalhe, mantém o ficheiro e a contagem filtrada visíveis.
         self.capture_context = QWidget()
@@ -219,6 +239,7 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(0)
         main_layout.addWidget(header)
         main_layout.addWidget(self.loading_panel)
+        main_layout.addWidget(self.live_preview)
         main_layout.addWidget(self.capture_context)
         main_layout.addWidget(self.tabs)
 
@@ -319,31 +340,118 @@ class MainWindow(QMainWindow):
         if not file_path:
             return
 
+        self._start_worker(
+            CaptureWorker(file_path, self, settings=self.detection_settings),
+            "Reading capture · 0 packets read",
+            f"Loading {Path(file_path).name}...",
+        )
+
+    @Slot()
+    def start_live_capture(self):
+        if self.capture_worker is not None:
+            return
+        try:
+            interfaces = capture_interfaces()
+        except (OSError, RuntimeError, Scapy_Exception) as error:
+            QMessageBox.warning(self, "Live capture unavailable", str(error))
+            return
+        if not interfaces:
+            QMessageBox.information(self, "Live capture", "No capture interfaces are available.")
+            return
+
+        choices = [f"{index}. {name}" for index, (name, _) in enumerate(interfaces, 1)]
+        choice, accepted = QInputDialog.getItem(
+            self, "Start live capture",
+            f"Network interface (up to {MAX_LIVE_SECONDS} s or {MAX_LIVE_PACKETS:,} packets):",
+            choices, 0, False,
+        )
+        if not accepted:
+            return
+        name, device = interfaces[choices.index(choice)]
+        worker = LiveCaptureWorker(name, device, self, settings=self.detection_settings)
+        worker.preview.connect(self.on_live_preview)
+        self.stop_button.setEnabled(True)
+        self.stop_button.show()
+        self._start_worker(worker, f"Opening {name}…", "Starting live capture…")
+
+    @Slot(int, object)
+    def on_live_preview(self, count, recent):
+        if (
+            not isinstance(self.capture_worker, LiveCaptureWorker)
+            or self._cancel_requested
+            or not self.stop_button.isEnabled()
+        ):
+            return
+        self.loading_label.setText(f"Live · {self.capture_worker.file_path} · {count:,} packets")
+        lines = []
+        for number, packet in enumerate(recent, count - len(recent) + 1):
+            lines.append(
+                f"#{number}   {packet['source_ip'] or '—'} → {packet['destination_ip'] or '—'}"
+                f"    {packet['transport_protocol'] or 'Unclassified'}    {packet['length_bytes']} bytes"
+            )
+        self.live_preview.setText("\n".join(lines))
+        self.live_preview.setVisible(bool(lines))
+
+    @Slot()
+    def stop_live_capture(self):
+        if isinstance(self.capture_worker, LiveCaptureWorker):
+            self.capture_worker.stop_recording()
+            self.stop_button.setEnabled(False)
+            self.loading_label.setText("Finishing live capture…")
+
+    @Slot()
+    def edit_detection_settings(self):
+        if self.capture_worker is not None:
+            return
+        dialog = DetectionSettingsDialog(self.detection_settings, self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            settings = dialog.settings()
+        finally:
+            dialog.deleteLater()
+
+        if settings == self.detection_settings:
+            return
+        if self.capture_statistics is None:
+            self.detection_settings = settings
+            self.statusBar().showMessage("Detection settings updated for this session")
+            return
+
+        # Só substitui as regras em vigor quando os novos alertas estiverem prontos.
+        self._pending_settings = settings
+        self._start_worker(
+            CaptureWorker(
+                self.file_label.text(), self, settings=settings, packet_records=self.packet_records,
+            ),
+            "Updating alerts", "Applying detection settings...",
+        )
+
+    def _start_worker(self, worker, progress_text, status_text):
         self._cancel_requested = False
         self.cancel_button.setEnabled(True)
         self.cancel_button.setText("Cancel")
-        self.loading_label.setText("Reading capture · 0 packets read")
+        self.loading_label.setText(progress_text)
         self.loading_panel.show()
 
         # Mostra o estado de carregamento e impede pedidos simultâneos.
         self.open_button.setEnabled(False)
+        self.live_button.setEnabled(False)
+        self.alerts_view.settings_button.setEnabled(False)
 
         # Impede exportações enquanto a captura está a ser substituída.
         self.export_packets_button.setEnabled(False)
         self.export_alerts_button.setEnabled(False)
 
         self.export_evidence_button.setEnabled(False)
-        self.open_button.setText("Loading...")
+        if self._pending_settings is None and not isinstance(worker, LiveCaptureWorker):
+            self.open_button.setText("Loading...")
 
-        self.statusBar().showMessage(
-            f"Loading {Path(file_path).name}..."
-        )
+        self.statusBar().showMessage(status_text)
 
         # Cria a tarefa e liga os seus resultados aos métodos da janela.
-        self.capture_worker = CaptureWorker(
-            file_path,
-            self,
-        )
+        self.capture_worker = worker
+        self.capture_worker.alerts_updated.connect(self.on_alerts_updated)
 
         self.capture_worker.loaded.connect(
             self.on_capture_loaded
@@ -374,6 +482,7 @@ class MainWindow(QMainWindow):
         if self.capture_worker is None or self._cancel_requested:
             return
         self._cancel_requested = True
+        self.stop_button.setEnabled(False)
         self.capture_worker.cancel()
         self.cancel_button.setEnabled(False)
         self.cancel_button.setText("Cancelling...")
@@ -385,13 +494,18 @@ class MainWindow(QMainWindow):
         # Sinais já na fila não devem substituir a indicação de cancelamento.
         if self.capture_worker is None or self._cancel_requested:
             return
+        self.stop_button.hide()
+        self.live_preview.hide()
         self.loading_label.setText(f"{stage} · {packet_count:,} packets read")
 
     @Slot()
     def on_capture_cancelled(self):
+        if self._pending_settings is not None:
+            self.statusBar().showMessage("Update cancelled — previous settings and alerts kept")
+            return
         self.statusBar().showMessage(
             "Loading cancelled — previous capture kept"
-            if self.capture_path is not None else "Loading cancelled — no capture loaded"
+            if self.capture_statistics is not None else "Loading cancelled — no capture loaded"
         )
 
     @Slot(str)
@@ -418,6 +532,24 @@ class MainWindow(QMainWindow):
             f"Packets: {visible_count} / {len(self.packet_records)}"
         )
 
+    @Slot(object)
+    def on_alerts_updated(self, alerts):
+        if self._cancel_requested:
+            self.on_capture_cancelled()
+            return
+        self.cancel_button.setEnabled(False)
+        self.detection_settings = self._pending_settings
+        if self.evidence_alert_index is not None:
+            self.show_all_packets()
+        self._display_alerts(alerts)
+        self.dashboard.display_detection_results(alerts)
+        self.statusBar().showMessage(f"Detection settings applied — {len(alerts)} alert(s)")
+
+    def _display_alerts(self, alerts):
+        self.alert_records = alerts
+        self.alerts_view.display_alerts(alerts)
+        self.tabs.setTabText(self.alerts_tab_index, f"Alerts ({len(alerts)})")
+
     # Recebe os resultados completos na thread da interface.
     @Slot(str, object, object, object)
     def on_capture_loaded(
@@ -434,9 +566,9 @@ class MainWindow(QMainWindow):
         # A partir daqui os resultados completos são apresentados numa única atualização.
         self.cancel_button.setEnabled(False)
         self.packet_records = packet_records
-        self.alert_records = alerts
         self.capture_statistics = statistics
-        self.capture_path = Path(file_path)
+        live = isinstance(self.capture_worker, LiveCaptureWorker)
+        self.capture_path = None if live else Path(file_path)
         self.evidence_alert_index = None
         self.evidence_panel.hide()
 
@@ -445,18 +577,16 @@ class MainWindow(QMainWindow):
             self.packet_records
         )
 
-        self.alerts_view.display_alerts(
-            self.alert_records
-        )
+        self._display_alerts(alerts)
 
         self.dashboard.display_statistics(
             self.capture_statistics,
             len(self.alert_records),
         )
-        self.dashboard.display_capture(file_path, self.alert_records)
+        self.dashboard.display_capture(file_path, self.alert_records, live=live)
 
         self.file_label.setText(
-            Path(file_path).name
+            f"Live · {file_path}" if live else Path(file_path).name
         )
 
         self.file_label.setToolTip(
@@ -465,11 +595,6 @@ class MainWindow(QMainWindow):
 
         # Os filtros afetam o tráfego visível, sem alterar os alertas.
         self.apply_filters()
-
-        self.tabs.setTabText(
-            self.alerts_tab_index,
-            f"Alerts ({len(self.alert_records)})",
-        )
 
         self.statusBar().showMessage(
             f"Capture loaded — {len(self.alert_records)} alert(s)"
@@ -480,6 +605,14 @@ class MainWindow(QMainWindow):
     def on_capture_failed(self, message):
         if self._cancel_requested:
             self.on_capture_cancelled()
+            return
+        if self._pending_settings is not None:
+            self.statusBar().showMessage("Update failed — previous settings and alerts kept")
+            QMessageBox.warning(self, "Unable to update alerts", message)
+            return
+        if isinstance(self.capture_worker, LiveCaptureWorker):
+            self.statusBar().showMessage("Live capture failed")
+            QMessageBox.warning(self, "Live capture failed", message)
             return
         self.statusBar().showMessage(
             "Capture could not be loaded"
@@ -497,8 +630,13 @@ class MainWindow(QMainWindow):
         if self._cancel_requested:
             self.on_capture_cancelled()
         self.capture_worker = None
+        self._pending_settings = None
         self._cancel_requested = False
         self.loading_panel.hide()
+        self.stop_button.hide()
+        self.live_preview.hide()
+        self.live_button.setEnabled(True)
+        self.alerts_view.settings_button.setEnabled(True)
         self.export_evidence_button.setEnabled(True)
         self.open_button.setText(
             "Open PCAP"
@@ -509,10 +647,10 @@ class MainWindow(QMainWindow):
 
         # Uma captura vazia também pode ser exportada: produz apenas o cabeçalho.
         self.export_packets_button.setEnabled(
-            self.capture_path is not None
+            self.capture_statistics is not None
         )
         self.export_alerts_button.setEnabled(
-            self.capture_path is not None
+            self.capture_statistics is not None
         )
 
     # Exporta a captura completa para um destino escolhido pelo utilizador.
@@ -539,7 +677,7 @@ class MainWindow(QMainWindow):
     # Partilha o diálogo e as proteções entre as duas exportações.
     def _export_csv(self, record_name, records, export_function, *, filename_suffix=None):
         # Protege também chamadas diretas ao método.
-        if self.capture_path is None or self.capture_worker is not None:
+        if self.capture_statistics is None or self.capture_worker is not None:
             return
 
         dialog = QFileDialog(self, f"Export {record_name}s")
@@ -552,7 +690,8 @@ class MainWindow(QMainWindow):
 
         # Exemplo: 2.pcap sugere 2_packets.csv ou 2_alerts.csv.
         suffix = filename_suffix or f"{record_name}s"
-        dialog.selectFile(f"{self.capture_path.stem}_{suffix}.csv")
+        stem = self.capture_path.stem if self.capture_path is not None else "live_capture"
+        dialog.selectFile(f"{stem}_{suffix}.csv")
 
         try:
             # Cancelar termina sem gravar ficheiros.
@@ -568,13 +707,13 @@ class MainWindow(QMainWindow):
         try:
             # Impede que a exportação substitua a captura original.
             same_capture = (
-                export_path.resolve()
-                == self.capture_path.resolve()
+                self.capture_path is not None and export_path.resolve() == self.capture_path.resolve()
             )
 
             # Reconhece também caminhos diferentes para o mesmo ficheiro existente.
             if (
                 not same_capture
+                and self.capture_path is not None
                 and export_path.exists()
                 and self.capture_path.exists()
             ):

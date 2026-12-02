@@ -1,13 +1,26 @@
 from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 
 from core.processing import check_cancellation
+
+
+# Cada análise usa uma cópia imutável dos limites escolhidos para a sessão.
+@dataclass(frozen=True)
+class DetectionSettings:
+    port_threshold: int = 20
+    port_window_seconds: float = 10.0
+    syn_threshold: int = 100
+    syn_window_seconds: float = 10.0
+
+
+DEFAULT_SETTINGS = DetectionSettings()
 
 
 # Deteta muitos contactos com portas diferentes do mesmo destino.
 def detect_port_scans(
     packet_records,
-    port_threshold=20,
-    window_seconds=10.0,
+    port_threshold=DEFAULT_SETTINGS.port_threshold,
+    window_seconds=DEFAULT_SETTINGS.port_window_seconds,
     *,
     cancel_requested=None,
 ):
@@ -108,8 +121,8 @@ def detect_port_scans(
 # Deteta um volume elevado de pacotes SYN sem ACK por par de IPs.
 def detect_syn_activity(
     packet_records,
-    syn_threshold=100,
-    window_seconds=10.0,
+    syn_threshold=DEFAULT_SETTINGS.syn_threshold,
+    window_seconds=DEFAULT_SETTINGS.syn_window_seconds,
     *,
     cancel_requested=None,
 ):
