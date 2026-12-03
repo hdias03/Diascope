@@ -16,7 +16,7 @@ PACKET_COLUMNS = (
 )
 
 
-# Mantém as duas regras no mesmo formato; campos não aplicáveis ficam vazios.
+# Rule-specific fields are empty for alerts from other rules.
 ALERT_COLUMNS = (
     "alert_number",
     "rule",
@@ -34,6 +34,7 @@ ALERT_COLUMNS = (
     "syn_threshold",
     "syn_count",
     "packet_numbers",
+    "rst_threshold",
 )
 
 

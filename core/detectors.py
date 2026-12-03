@@ -11,6 +11,8 @@ class DetectionSettings:
     port_window_seconds: float = 10.0
     syn_threshold: int = 100
     syn_window_seconds: float = 10.0
+    rst_threshold: int = 10
+    rst_window_seconds: float = 1.0
 
 
 DEFAULT_SETTINGS = DetectionSettings()
@@ -126,16 +128,43 @@ def detect_syn_activity(
     *,
     cancel_requested=None,
 ):
-    # Valida os parâmetros antes de analisar a captura.
     if syn_threshold < 1:
         raise ValueError("syn_threshold must be at least 1.")
 
+    # Match SYN (0x02) with ACK (0x10) clear.
+    return [
+        dict(evidence, rule="syn_activity", title="High SYN Activity",
+             syn_threshold=syn_threshold, syn_count=evidence["packet_count"])
+        for evidence in _tcp_flag_windows(packet_records, syn_threshold, window_seconds,
+                                          0x12, 0x02, cancel_requested)
+    ]
+
+
+def detect_tcp_resets(
+    packet_records,
+    rst_threshold=DEFAULT_SETTINGS.rst_threshold,
+    window_seconds=DEFAULT_SETTINGS.rst_window_seconds,
+    *,
+    cancel_requested=None,
+):
+    if rst_threshold < 1:
+        raise ValueError("rst_threshold must be at least 1.")
+
+    # Only the RST bit matters. RST and RST+ACK both count.
+    return [
+        dict(evidence, rule="tcp_resets", title="Repeated TCP resets",
+             rst_threshold=rst_threshold)
+        for evidence in _tcp_flag_windows(packet_records, rst_threshold, window_seconds,
+                                          0x04, 0x04, cancel_requested)
+    ]
+
+
+def _tcp_flag_windows(packet_records, threshold, window_seconds, mask, expected_flags,
+                      cancel_requested):
     if window_seconds <= 0:
         raise ValueError("window_seconds must be greater than zero.")
 
-    alerts = []
-
-    # Cada par de IPs mantém a sua própria janela de pacotes SYN.
+    # Each sender/receiver pair has an independent sliding window.
     windows = defaultdict(deque)
     alerted_pairs = set()
 
@@ -162,13 +191,7 @@ def detect_syn_activity(
         ):
             continue
 
-        # As flags são bits que podem estar ativos em simultâneo.
-        # 0x02 identifica SYN e 0x10 identifica ACK.
-        has_syn = bool(flags & 0x02)
-        has_ack = bool(flags & 0x10)
-
-        # Exclui SYN+ACK para não contar as respostas normais do servidor.
-        if not has_syn or has_ack:
+        if (flags & mask) != expected_flags:
             continue
 
         pair = (source_ip, destination_ip)
@@ -180,34 +203,25 @@ def detect_syn_activity(
         timestamp = packet["timestamp"]
         window = windows[pair]
 
-        # Remove os SYN que já ficaram fora da janela temporal.
+        # A packet exactly on the time boundary still counts.
         while window and timestamp - window[0][0] > window_seconds:
             window.popleft()
 
         # Cada entrada guarda o instante e o número original do pacote.
         window.append((timestamp, packet_number))
 
-        if len(window) > syn_threshold:
-            alerts.append(
-                {
-                    "rule": "syn_activity",
-                    "title": "High SYN Activity",
-                    "severity": "MEDIUM",
-                    "source_ip": source_ip,
-                    "destination_ip": destination_ip,
-                    "start_timestamp": window[0][0],
-                    "end_timestamp": timestamp,
-                    "window_seconds": window_seconds,
-                    "syn_threshold": syn_threshold,
-                    "syn_count": len(window),
-                    "packet_count": len(window),
-                    "packet_numbers": [
-                        entry[1] for entry in window
-                    ],
-                }
-            )
-
+        if len(window) > threshold:
             alerted_pairs.add(pair)
+            yield {
+                "severity": "MEDIUM",
+                "source_ip": source_ip,
+                "destination_ip": destination_ip,
+                "start_timestamp": window[0][0],
+                "end_timestamp": timestamp,
+                "window_seconds": window_seconds,
+                "packet_count": len(window),
+                "packet_numbers": [entry[1] for entry in window],
+            }
+            del windows[pair]
 
     check_cancellation(cancel_requested)
-    return alerts

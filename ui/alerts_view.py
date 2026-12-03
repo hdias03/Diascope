@@ -190,6 +190,15 @@ class AlertsView(QWidget):
                     "this is not a count of distinct connections."
                 )
 
+            elif alert["rule"] == "tcp_resets":
+                observation = f"{alert['packet_count']} TCP packets with RST set"
+                explanation = (
+                    f"{alert['source_ip']} sent {observation} "
+                    f"to {alert['destination_ip']} in {elapsed} s."
+                )
+                threshold_text = f">{alert['rst_threshold']} resets / {alert['window_seconds']:g} s"
+                rule_details = "Counted packets: RST set, including RST+ACK."
+
             # Torna explícito um tipo de alerta que ainda não sabemos apresentar.
             else:
                 raise ValueError(

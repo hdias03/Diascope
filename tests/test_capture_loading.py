@@ -142,7 +142,7 @@ class CaptureWorkerProgressTests(unittest.TestCase):
         self.assertEqual(stages, [
             ("Reading capture", 0), ("Reading capture", 101),
             ("Detecting port scans", 101), ("Detecting SYN activity", 101),
-            ("Calculating statistics", 101), ("Calculating rankings", 101),
+            ("Detecting TCP resets", 101), ("Calculating statistics", 101), ("Calculating rankings", 101),
         ])
         self.assertEqual(len(results), 1)
         self.assertIs(results[0][1], records)
@@ -152,7 +152,7 @@ class CaptureWorkerProgressTests(unittest.TestCase):
     def test_cancel_at_each_analysis_stage_never_emits_results_or_failure(self):
         for target_stage in (
             "Detecting port scans", "Detecting SYN activity",
-            "Calculating statistics", "Calculating rankings",
+            "Detecting TCP resets", "Calculating statistics", "Calculating rankings",
         ):
             with self.subTest(stage=target_stage):
                 worker = CaptureWorker("capture.pcap")

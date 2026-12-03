@@ -245,6 +245,7 @@ class AlertCsvExportTests(unittest.TestCase):
             "destination_ip", "start_timestamp", "end_timestamp", "window_seconds",
             "packet_count", "port_threshold", "unique_port_count",
             "destination_ports", "syn_threshold", "syn_count", "packet_numbers",
+            "rst_threshold",
         ]])
 
     # As listas de evidência na memória continuam a ser listas após a exportação.

@@ -28,6 +28,11 @@ class DetectionSettingsDialog(QDialog):
         self.syn_window = self._add_rule(
             layout, "SYN activity", "SYN packets without ACK", self.syn_threshold,
         )
+        self.rst_threshold = QSpinBox()
+        self.rst_threshold.setRange(1, 2147483647)
+        self.rst_window = self._add_rule(
+            layout, "Repeated TCP resets", "Packets with RST set", self.rst_threshold,
+        )
         self._display(settings)
 
         scope = QLabel("Changes apply to the current capture and future captures in this session.")
@@ -61,6 +66,8 @@ class DetectionSettingsDialog(QDialog):
         self.port_window.setValue(settings.port_window_seconds)
         self.syn_threshold.setValue(settings.syn_threshold)
         self.syn_window.setValue(settings.syn_window_seconds)
+        self.rst_threshold.setValue(settings.rst_threshold)
+        self.rst_window.setValue(settings.rst_window_seconds)
 
     # Os campos são um rascunho até o utilizador escolher Apply.
     def settings(self):
@@ -69,4 +76,6 @@ class DetectionSettingsDialog(QDialog):
             port_window_seconds=self.port_window.value(),
             syn_threshold=self.syn_threshold.value(),
             syn_window_seconds=self.syn_window.value(),
+            rst_threshold=self.rst_threshold.value(),
+            rst_window_seconds=self.rst_window.value(),
         )

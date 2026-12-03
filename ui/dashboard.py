@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QBoxLayout, QComboBox, QFrame, QGridLayout, QHeaderView, QLayout,
+    QAbstractItemView, QBoxLayout, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLayout,
     QLabel, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -37,7 +37,13 @@ class Dashboard(QScrollArea):
         heading.addWidget(self.capture_name)
         self.capture_hint = self._label("Open a PCAP to begin your analysis.", "Muted")
         heading.addWidget(self.capture_hint)
-        layout.addLayout(heading)
+        header = QHBoxLayout()
+        header.addLayout(heading, 1)
+        self.report_button = QPushButton("Export report PDF")
+        self.report_button.setToolTip("Export the full capture summary, detection settings and alert evidence.")
+        self.report_button.setEnabled(False)
+        header.addWidget(self.report_button)
+        layout.addLayout(header)
 
         # Uma faixa contínua substitui os cartões e mantém as métricas alinhadas.
         strip = QFrame()
@@ -312,6 +318,8 @@ class Dashboard(QScrollArea):
         self.alert_pair.setText(f"{alert['source_ip']}\n→ {alert['destination_ip']}")
         if alert["rule"] == "syn_activity":
             observation = f"{alert['syn_count']} SYN packets without ACK"
+        elif alert["rule"] == "tcp_resets":
+            observation = f"{alert['packet_count']} TCP packets with RST set"
         else:
             observation = f"{alert['unique_port_count']} unique destination ports"
         duration = alert["end_timestamp"] - alert["start_timestamp"]

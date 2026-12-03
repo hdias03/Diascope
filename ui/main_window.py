@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from core.detectors import DEFAULT_SETTINGS
 from exports.csv_export import export_alerts_csv, export_packets_csv
+from exports.pdf_report import export_report_pdf
 from ui.alerts_view import AlertsView
 from ui.capture_worker import CaptureWorker
 from ui.dashboard import Dashboard
@@ -92,6 +93,7 @@ class MainWindow(QMainWindow):
         self.alerts_view = AlertsView()
         self.alerts_view.settings_button.clicked.connect(self.edit_detection_settings)
         self.dashboard = Dashboard()
+        self.dashboard.report_button.clicked.connect(self.export_report)
 
         # Permite procurar um endereço IP exato na origem ou no destino.
         self.ip_filter_input = QLineEdit()
@@ -446,6 +448,7 @@ class MainWindow(QMainWindow):
         self.export_evidence_button.setEnabled(False)
         if self._pending_settings is None and not isinstance(worker, LiveCaptureWorker):
             self.open_button.setText("Loading...")
+        self.dashboard.report_button.setEnabled(False)
 
         self.statusBar().showMessage(status_text)
 
@@ -652,6 +655,7 @@ class MainWindow(QMainWindow):
         self.export_alerts_button.setEnabled(
             self.capture_statistics is not None
         )
+        self.dashboard.report_button.setEnabled(self.capture_statistics is not None)
 
     # Exporta a captura completa para um destino escolhido pelo utilizador.
     @Slot()
@@ -674,24 +678,18 @@ class MainWindow(QMainWindow):
         self._export_csv("packet", self.packet_records, writer,
                          filename_suffix=f"alert_{index + 1}_{alert['rule']}_evidence")
 
-    # Partilha o diálogo e as proteções entre as duas exportações.
-    def _export_csv(self, record_name, records, export_function, *, filename_suffix=None):
-        # Protege também chamadas diretas ao método.
-        if self.capture_statistics is None or self.capture_worker is not None:
-            return
-
-        dialog = QFileDialog(self, f"Export {record_name}s")
+    def _choose_export_path(self, title, suffix, extension):
+        dialog = QFileDialog(self, title)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         dialog.setFileMode(QFileDialog.FileMode.AnyFile)
-        dialog.setNameFilter("CSV files (*.csv)")
+        dialog.setNameFilter(f"{extension.upper()} files (*.{extension})")
 
         # Acrescenta a extensão quando o utilizador escreve apenas o nome.
-        dialog.setDefaultSuffix("csv")
+        dialog.setDefaultSuffix(extension)
 
         # Exemplo: 2.pcap sugere 2_packets.csv ou 2_alerts.csv.
-        suffix = filename_suffix or f"{record_name}s"
         stem = self.capture_path.stem if self.capture_path is not None else "live_capture"
-        dialog.selectFile(f"{stem}_{suffix}.csv")
+        dialog.selectFile(f"{stem}_{suffix}.{extension}")
 
         try:
             # Cancelar termina sem gravar ficheiros.
@@ -704,30 +702,38 @@ class MainWindow(QMainWindow):
             # Liberta o diálogo quando terminar a interação.
             dialog.deleteLater()
 
+        if self.capture_path is not None and (
+            export_path.resolve() == self.capture_path.resolve()
+            or (export_path.exists() and self.capture_path.exists() and export_path.samefile(self.capture_path))
+        ):
+            QMessageBox.warning(self, "Invalid export destination",
+                                "Choose a different file. The original capture cannot be overwritten.")
+            return None
+        return export_path
+
+    @Slot()
+    def export_report(self):
+        if self.capture_statistics is None or self.capture_worker is not None:
+            return
         try:
-            # Impede que a exportação substitua a captura original.
-            same_capture = (
-                self.capture_path is not None and export_path.resolve() == self.capture_path.resolve()
-            )
+            path = self._choose_export_path("Export report PDF", "report", "pdf")
+            if path is None:
+                return
+            export_report_pdf(path, self.file_label.text(), self.capture_statistics,
+                              self.detection_settings, self.alert_records)
+        except OSError as error:
+            self.statusBar().showMessage("Report export failed")
+            QMessageBox.warning(self, "Unable to export report", str(error))
+            return
+        self.statusBar().showMessage(f"Report exported to {path}")
 
-            # Reconhece também caminhos diferentes para o mesmo ficheiro existente.
-            if (
-                not same_capture
-                and self.capture_path is not None
-                and export_path.exists()
-                and self.capture_path.exists()
-            ):
-                same_capture = export_path.samefile(
-                    self.capture_path
-                )
-
-            if same_capture:
-                QMessageBox.warning(
-                    self,
-                    "Invalid export destination",
-                    "Choose a different file. "
-                    "The original capture cannot be overwritten.",
-                )
+    def _export_csv(self, record_name, records, export_function, *, filename_suffix=None):
+        if self.capture_statistics is None or self.capture_worker is not None:
+            return
+        try:
+            export_path = self._choose_export_path(f"Export {record_name}s",
+                                                   filename_suffix or f"{record_name}s", "csv")
+            if export_path is None:
                 return
 
             # Usa os registos completos, independentemente das linhas visíveis.
