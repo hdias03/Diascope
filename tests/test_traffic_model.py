@@ -26,7 +26,6 @@ class TrafficModelTests(unittest.TestCase):
         return [self.model.data(self.model.index(row, column))
                 for column in range(self.model.columnCount())]
 
-    # Mantém as nove colunas, a formatação do tempo e os campos ausentes.
     def test_display_values_and_headers(self):
         self.assertEqual(self.displayed_row(0), [
             "1", "0.000000", "192.0.2.1", "192.0.2.2", "TCP",
@@ -49,12 +48,10 @@ class TrafficModelTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(format_tcp_flags(value), expected)
 
-    # O filtro não renumera pacotes nem passa a contar o tempo a partir do resultado.
     def test_filter_preserves_original_number_and_time(self):
         self.assertEqual(self.model.apply_filters("", "UDP", -1), 1)
         self.assertEqual(self.displayed_row(0)[:2], ["2", "0.250000"])
 
-    # IP e porta podem corresponder à origem ou ao destino; os filtros combinam-se.
     def test_combined_filters_and_exact_ip(self):
         for address, protocol, port, expected in (
             ("192.0.2.1", "TCP", 80, 1),
@@ -68,7 +65,6 @@ class TrafficModelTests(unittest.TestCase):
                     self.model.apply_filters(address, protocol, port), expected,
                 )
 
-    # A porta zero é válida e não equivale a Any; None pertence a Unclassified.
     def test_port_zero_and_unclassified(self):
         self.assertEqual(self.model.apply_filters("", "All", 0), 1)
         self.assertEqual(self.displayed_row(0)[0], "2")
@@ -76,7 +72,6 @@ class TrafficModelTests(unittest.TestCase):
         self.assertEqual(self.displayed_row(0)[0], "3")
         self.assertEqual(self.model.apply_filters("", "Unclassified", 0), 0)
 
-    # Cada filtro considera a captura completa, sem alterar os dados para exportação.
     def test_changing_and_clearing_filters_preserves_records(self):
         original = copy.deepcopy(self.records)
         self.model.apply_filters("", "TCP", -1)
@@ -96,7 +91,6 @@ class TrafficModelTests(unittest.TestCase):
         self.assertEqual(self.model.apply_filters("", "All", -1), 0)
         self.assertIsNone(self.model.data(self.model.index(0, 0)))
 
-    # O modelo é plano e não permite editar os registos capturados.
     def test_invalid_indexes_roles_and_read_only_flags(self):
         index = self.model.index(0, 0)
         self.assertEqual(self.model.rowCount(index), 0)
@@ -105,7 +99,6 @@ class TrafficModelTests(unittest.TestCase):
         self.assertIsNone(self.model.data(index, Qt.ItemDataRole.EditRole))
         self.assertFalse(self.model.flags(index) & Qt.ItemFlag.ItemIsEditable)
 
-    # Consultar o tamanho de uma captura grande não deve ler todos os seus pacotes.
     def test_large_capture_is_accessed_on_demand(self):
         packet = self.records[0]
 
@@ -125,7 +118,6 @@ class TrafficModelTests(unittest.TestCase):
         self.model.set_page(999)
         self.assertEqual(self.displayed_row(999)[0], "1000000")
 
-    # Os limites das páginas não devem perder nem duplicar pacotes.
     def test_page_boundaries_and_original_timestamps(self):
         records = [dict(self.records[0], timestamp=100.0 + index)
                    for index in range(2001)]
@@ -142,7 +134,6 @@ class TrafficModelTests(unittest.TestCase):
         self.model.set_page(0)
         self.assertEqual(self.displayed_row(0)[0], "1")
 
-    # Um múltiplo exato não cria uma página vazia e a navegação fica dentro dos limites.
     def test_exact_page_size_and_invalid_page_bounds(self):
         self.model.set_packets([self.records[0]] * 2000)
         self.assertEqual(self.model.page_count(), 2)
@@ -157,7 +148,6 @@ class TrafficModelTests(unittest.TestCase):
         self.assertEqual(self.model.page_count(), 0)
         self.assertEqual(self.model.rowCount(), 0)
 
-    # Procura também fora da página atual e pagina os resultados na ordem original.
     def test_filters_search_all_pages_and_reset_page(self):
         records = [dict(self.records[index % 2]) for index in range(4002)]
         self.model.set_packets(records)

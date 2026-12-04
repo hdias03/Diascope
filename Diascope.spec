@@ -1,12 +1,7 @@
-# -*- mode: python ; coding: utf-8 -*-
-
 import os
 from pathlib import Path
 
 
-# Dá prioridade às DLL do Windows na pesquisa de dependências do empacotamento.
-# Evita incluir uma icuuc.dll incompatível de outras ferramentas presentes no PATH.
-# Esta alteração só afeta o processo de compilação, não o PATH do sistema.
 system_directory = Path(os.environ['SystemRoot']) / 'System32'
 os.environ['PATH'] = os.pathsep.join(
     [str(system_directory), os.environ.get('PATH', '')]
@@ -38,7 +33,6 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    # Abre apenas a janela da aplicação, sem uma consola adicional.
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,

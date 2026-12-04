@@ -16,7 +16,6 @@ MAX_LIVE_SECONDS = 60
 
 
 def capture_interfaces():
-    # Keep the device identifier separate from the name shown in the picker.
     if not conf.use_pcap:
         raise OSError("Live capture on Windows requires Npcap. Check your Npcap installation.")
     return [(iface.name, iface.network_name) for iface in get_working_ifaces()]
@@ -31,7 +30,6 @@ class LiveCaptureWorker(CaptureWorker):
         self._stop_capture = Event()
 
     def stop_recording(self):
-        # Stop keeps the session for analysis; Cancel discards it.
         self._stop_capture.set()
 
     def _read_records(self):
@@ -49,7 +47,6 @@ class LiveCaptureWorker(CaptureWorker):
                 if now >= next_update:
                     self.preview.emit(len(records), list(recent))
                     next_update = now + 0.25
-                # Poll with a timeout so a silent interface can still be stopped.
                 if listener.select([listener], min(0.2, deadline - now)):
                     packet = listener.recv()
                     if packet is not None:

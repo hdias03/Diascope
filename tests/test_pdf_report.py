@@ -18,7 +18,6 @@ class ReportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication(["report-tests", "-platform", "offscreen"])
-        # The Windows offscreen plugin starts without the system fonts.
         if not QFontDatabase.families():
             face = Path(get_data_path()) / "fonts/ttf/DejaVuSans.ttf"
             font_id = QFontDatabase.addApplicationFont(str(face))

@@ -22,7 +22,6 @@ class AppLoggingTests(unittest.TestCase):
             handler.close()
         self.root.handlers = self.original_handlers
 
-    # O diagnóstico funciona sem stdout/stderr e não duplica handlers ao reconfigurar.
     def test_exception_is_recorded_without_console(self):
         with patch.dict("os.environ", {"LOCALAPPDATA": self.folder.name}), \
                 patch("sys.stdout", None), patch("sys.stderr", None):
@@ -36,7 +35,6 @@ class AppLoggingTests(unittest.TestCase):
         self.assertIn(str(path), diagnostic_hint())
         self.assertEqual(sum(h.name == HANDLER_NAME for h in self.root.handlers), 1)
 
-    # Uma pasta indisponível usa a alternativa; falhar ambas não bloqueia a aplicação.
     def test_unwritable_log_directory_has_safe_fallback(self):
         blocked = Path(self.folder.name) / "blocked"
         blocked.write_text("not a directory", encoding="utf-8")

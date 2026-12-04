@@ -4,7 +4,6 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
 
-# Cores iguais às da interface; cada figura é embebida no Qt, sem janelas pyplot.
 BACKGROUND = "#0a141e"
 FOREGROUND = "#a9bfcd"
 GRID = "#29404f"
@@ -23,7 +22,6 @@ class TrafficChart(FigureCanvasQTAgg):
         self.axes = self.figure.add_subplot()
         self.show_empty("Open a capture to display this chart.")
 
-    # Reutiliza o mesmo eixo para não acumular figuras ao trocar de captura.
     def _reset_axes(self):
         self.axes.clear()
         self.axes.set_axis_on()
@@ -46,7 +44,6 @@ class TrafficChart(FigureCanvasQTAgg):
         self.setAccessibleDescription(message)
         self.draw_idle()
 
-    # Deixa o scroll do Overview funcionar também quando o rato está sobre o gráfico.
     def wheelEvent(self, event):
         event.ignore()
 
@@ -100,7 +97,6 @@ class TimelineChart(TrafficChart):
         self.axes.grid(axis="y", color=GRID, linewidth=0.6)
         self.axes.set_xlabel("Time since earliest packet (s)")
         self.axes.set_ylabel("Captured bytes / interval")
-        # O texto acessível também conserva os valores exatos dos intervalos.
         self.setAccessibleDescription("; ".join(
             f"{edges[index]:g}–{edges[index + 1]:g} s: {value} bytes"
             for index, value in enumerate(values)

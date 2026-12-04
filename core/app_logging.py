@@ -8,7 +8,6 @@ from pathlib import Path
 HANDLER_NAME = "diascope-file"
 
 
-# Guarda o diagnóstico fora da pasta de instalação, que pode não ser gravável.
 def configure_logging():
     root = logging.getLogger()
     for handler in root.handlers:
@@ -34,7 +33,6 @@ def configure_logging():
         root.addHandler(handler)
         return Path(handler.baseFilename)
 
-    # Uma falha de escrita do diagnóstico não deve impedir a abertura da interface.
     return None
 
 

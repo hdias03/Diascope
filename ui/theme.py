@@ -1,4 +1,3 @@
-# Paleta e regras visuais centralizadas para a bancada de análise.
 APPLICATION_STYLE = """
 QMainWindow, QWidget#AppContent, QWidget#OverviewContent, QScrollArea#OverviewScroll {
     background: #0a141e; color: #e1edf4;

@@ -24,7 +24,6 @@ class AlertsViewTests(unittest.TestCase):
         ) for index in range(101)]
         self.alerts = detect_port_scans(records) + detect_syn_activity(records)
 
-    # A seleção apresenta a regra certa e todos os números originais dos pacotes.
     def test_selection_changes_visible_evidence(self):
         self.view.display_alerts(self.alerts)
         self.assertIn("Destination ports:", self.view.evidence_text.toPlainText())
@@ -37,7 +36,6 @@ class AlertsViewTests(unittest.TestCase):
         self.assertNotIn("Destination ports:", evidence)
         self.assertTrue(self.view.evidence_text.isReadOnly())
 
-    # Uma nova captura não pode deixar evidência nem seleção antigas visíveis.
     def test_replacing_alerts_resets_selection_and_empty_clears_details(self):
         self.view.display_alerts(self.alerts)
         self.view.select_alert(1)

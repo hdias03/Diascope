@@ -9,7 +9,6 @@ from exports.csv_export import export_alerts_csv, export_packets_csv
 
 
 class PacketCsvExportTests(unittest.TestCase):
-    # Prepara um destino temporário e dois registos conhecidos.
     def setUp(self):
         self.temp_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_directory.cleanup)
@@ -40,7 +39,6 @@ class PacketCsvExportTests(unittest.TestCase):
             },
         ]
 
-    # Lê o CSV de volta para verificar o conteúdo efetivamente escrito.
     def read_export(self):
         with self.export_path.open(
             encoding="utf-8-sig",
@@ -48,7 +46,6 @@ class PacketCsvExportTests(unittest.TestCase):
         ) as csv_file:
             return list(csv.DictReader(csv_file))
 
-    # Verifica valores, ordem dos pacotes e quantidade exportada.
     def test_export_preserves_values_and_order(self):
         exported_count = export_packets_csv(
             self.export_path,
@@ -79,7 +76,6 @@ class PacketCsvExportTests(unittest.TestCase):
         )
         self.assertEqual(rows[1]["timestamp"], "1700000001.0")
 
-    # Uma captura vazia mantém o cabeçalho, sem criar linhas de dados.
     def test_empty_capture_writes_header(self):
         exported_count = export_packets_csv(
             self.export_path,
@@ -110,7 +106,6 @@ class PacketCsvExportTests(unittest.TestCase):
             ],
         )
 
-    # Campos indisponíveis ficam vazios, sem escrever o texto "None".
     def test_unavailable_fields_are_empty(self):
         export_packets_csv(
             self.export_path,
@@ -130,7 +125,6 @@ class PacketCsvExportTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertEqual(row[field], "")
 
-    # A exportação não acrescenta campos nem modifica os registos recebidos.
     def test_input_records_are_not_modified(self):
         original_packets = deepcopy(self.packets)
 
@@ -141,7 +135,6 @@ class PacketCsvExportTests(unittest.TestCase):
 
         self.assertEqual(self.packets, original_packets)
 
-    # O modo de escrita substitui o conteúdo anterior em vez de acrescentar linhas.
     def test_existing_file_is_replaced(self):
         self.export_path.write_text(
             "Old content that must be replaced.",
@@ -159,7 +152,6 @@ class PacketCsvExportTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["source_ip"], "192.0.2.10")
 
-    # Deixa o erro chegar ao chamador quando o destino não existe.
     def test_missing_directory_raises_error(self):
         missing_path = self.temp_path / "missing" / "packets.csv"
 
@@ -171,7 +163,6 @@ class PacketCsvExportTests(unittest.TestCase):
 
 
 class AlertCsvExportTests(unittest.TestCase):
-    # Usa as duas regras para verificar campos comuns e evidência específica.
     def setUp(self):
         self.temp_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_directory.cleanup)
@@ -210,7 +201,6 @@ class AlertCsvExportTests(unittest.TestCase):
         with self.export_path.open(encoding="utf-8-sig", newline="") as csv_file:
             return list(csv.DictReader(csv_file))
 
-    # Confirma a ordem e todos os campos comuns, sem renumerar os pacotes de origem.
     def test_mixed_alerts_preserve_values_and_evidence(self):
         count = export_alerts_csv(self.export_path, self.alerts)
         rows = self.read_export()
@@ -226,7 +216,6 @@ class AlertCsvExportTests(unittest.TestCase):
                     else:
                         self.assertEqual(row[field], str(value))
 
-    # Cada regra deixa vazias as colunas que pertencem apenas à outra regra.
     def test_inapplicable_fields_are_empty(self):
         export_alerts_csv(self.export_path, self.alerts)
         scan, syn = self.read_export()
@@ -235,7 +224,6 @@ class AlertCsvExportTests(unittest.TestCase):
         for field in ("port_threshold", "unique_port_count", "destination_ports"):
             self.assertEqual(syn[field], "")
 
-    # Sem alertas, o ficheiro continua a descrever o formato dos resultados.
     def test_no_alerts_writes_header_only(self):
         self.assertEqual(export_alerts_csv(self.export_path, []), 0)
         with self.export_path.open(encoding="utf-8-sig", newline="") as csv_file:
@@ -248,13 +236,11 @@ class AlertCsvExportTests(unittest.TestCase):
             "rst_threshold",
         ]])
 
-    # As listas de evidência na memória continuam a ser listas após a exportação.
     def test_input_records_are_not_modified(self):
         original = deepcopy(self.alerts)
         export_alerts_csv(self.export_path, self.alerts)
         self.assertEqual(self.alerts, original)
 
-    # Verifica a codificação e as aspas quando um texto contém vírgulas ou acentos.
     def test_text_with_accents_quotes_and_newlines_round_trips(self):
         self.alerts[0]["title"] = 'Deteção, "SYN"\nEvidence'
         export_alerts_csv(self.export_path, self.alerts[:1])
@@ -268,7 +254,6 @@ class AlertCsvExportTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["rule"], "port_scan")
 
-    # O chamador recebe os erros de escrita para os apresentar na interface.
     def test_missing_directory_raises_error(self):
         with self.assertRaises(FileNotFoundError):
             export_alerts_csv(self.export_path.parent / "missing" / "alerts.csv", self.alerts)

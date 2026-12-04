@@ -33,7 +33,6 @@ class DashboardTests(unittest.TestCase):
         statistics.update(calculate_traffic_rankings(records))
         self.window.on_capture_loaded("capture.pcap", records, alerts, statistics)
 
-    # A evidência abre o alerta apresentado, mesmo havendo várias regras na captura.
     def test_summary_navigation_matches_first_alert(self):
         alerts = detect_port_scans(self.records) + detect_syn_activity(self.records)
         self.assertEqual(len(alerts), 2)
@@ -46,7 +45,6 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.window.alerts_view.table.currentRow(), 0)
         self.assertIn(alerts[0]["title"], self.window.alerts_view.evidence_text.toPlainText())
 
-    # A numeração da evidência continua a referir-se ao PCAP mesmo com pacotes intercalados.
     def test_alert_packets_navigation_and_filters(self):
         window = self.window
         records = self.records.copy()
@@ -83,7 +81,6 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(self.window.alerts_view.view_packets_button.isEnabled())
         self.assertEqual(self.window.packet_count_label.text(), "Packets: 2 / 2")
 
-    # A exportação usa os pacotes originais mesmo com lacunas e um filtro sem resultados.
     def test_export_evidence_keeps_original_numbers_and_ignores_manual_filter(self):
         records = self.records.copy()
         records.insert(0, dict(records[0], source_ip="192.0.2.99"))
@@ -130,7 +127,6 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(w.ip_filter_timer.isActive())
         self.assertEqual(w.traffic_view.packet_model.filtered_count(), 21)
 
-    # Trocar para uma captura vazia limpa os valores e o alerta antigo.
     def test_empty_capture_clears_previous_summary(self):
         dashboard = self.window.dashboard
         self.assertEqual(dashboard.metric_labels["total_packets"].text(), "—")
@@ -146,7 +142,6 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(dashboard.alert_title.text(), "No alerts generated")
         self.assertFalse(dashboard.evidence_button.isEnabled())
 
-    # Os gráficos representam a captura completa, mesmo após filtrar a tabela.
     def test_charts_keep_full_capture_when_traffic_is_filtered(self):
         self.load(self.records, [])
         dashboard = self.window.dashboard
@@ -159,7 +154,6 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([bar.get_width() for bar in bars], [101])
         self.assertEqual(sum(dashboard.timeline_chart.axes.patches[-1].get_data().values), 6060)
 
-    # Substituir a captura remove barras e curvas antigas, incluindo ao abrir uma vazia.
     def test_charts_replace_and_clear_previous_data(self):
         self.load(self.records, [])
         replacement = [dict(self.records[0], transport_protocol=None, length_bytes=42)]

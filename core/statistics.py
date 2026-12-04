@@ -1,4 +1,3 @@
-# Usa Pandas para organizar e agregar os registos produzidos pelo parser.
 import math
 
 import pandas as pd
@@ -6,13 +5,11 @@ import pandas as pd
 from core.processing import check_cancellation
 
 
-# Agrupa bytes em intervalos regulares, sem criar um ponto gráfico por pacote.
 def calculate_traffic_timeline(packet_records, *, cancel_requested=None):
     check_cancellation(cancel_requested)
     if not packet_records:
         return {"bin_edges_seconds": [], "bytes_per_bin": [], "bin_width_seconds": 0.0}
 
-    # O primeiro instante cronológico é a referência, mesmo em capturas fora de ordem.
     start = min(packet["timestamp"] for packet in packet_records)
     end = max(packet["timestamp"] for packet in packet_records)
     duration = end - start
@@ -22,7 +19,6 @@ def calculate_traffic_timeline(packet_records, *, cancel_requested=None):
     for packet_index, packet in enumerate(packet_records):
         if packet_index % 1024 == 0:
             check_cancellation(cancel_requested)
-        # Os intervalos são [início, fim); o último inclui também o extremo final.
         index = min(count - 1, int((packet["timestamp"] - start) / width))
         totals[index] += packet["length_bytes"]
 
@@ -34,10 +30,8 @@ def calculate_traffic_timeline(packet_records, *, cancel_requested=None):
     }
 
 
-# Calcula um resumo da captura sem depender da interface ou do ficheiro original.
 def calculate_statistics(packet_records, *, cancel_requested=None):
     check_cancellation(cancel_requested)
-    # Devolve um resultado consistente quando não existem pacotes.
     if not packet_records:
         return {
             "total_packets": 0,
@@ -48,16 +42,12 @@ def calculate_statistics(packet_records, *, cancel_requested=None):
             "traffic_timeline": calculate_traffic_timeline(packet_records),
         }
 
-    # Converte a lista de dicionários numa tabela: uma linha por pacote.
     dataframe = pd.DataFrame(packet_records)
-    # Operações Pandas terminam normalmente; o cancelamento é verificado entre elas.
     check_cancellation(cancel_requested)
 
-    # Usa os extremos temporais, mesmo que os pacotes estejam fora de ordem.
     first_timestamp = dataframe["timestamp"].min()
     last_timestamp = dataframe["timestamp"].max()
 
-    # Mantém os pacotes sem TCP/UDP na contagem, identificando essa limitação.
     transport_counts = (
         dataframe["transport_protocol"]
         .fillna("Unclassified")
@@ -66,17 +56,14 @@ def calculate_statistics(packet_records, *, cancel_requested=None):
     )
     check_cancellation(cancel_requested)
 
-    # Reúne os endereços de origem e destino numa única sequência.
     ip_addresses = pd.concat(
         [dataframe["source_ip"], dataframe["destination_ip"]],
         ignore_index=True,
     )
 
-    # Exclui valores ausentes e conta cada endereço apenas uma vez.
     observed_ip_count = ip_addresses.dropna().nunique()
     check_cancellation(cancel_requested)
 
-    # Converte os resultados numéricos para tipos nativos do Python.
     return {
         "total_packets": len(dataframe),
         "total_bytes": int(dataframe["length_bytes"].sum()),
@@ -89,7 +76,6 @@ def calculate_statistics(packet_records, *, cancel_requested=None):
     }
 
 
-# A mesma ordenação por bytes permite comparar quem enviou e quem recebeu tráfego.
 def _rank_addresses(dataframe, field, limit):
     summary = (
         dataframe.groupby(field, as_index=False)
@@ -100,13 +86,11 @@ def _rank_addresses(dataframe, field, limit):
     return summary.to_dict("records")
 
 
-# Calcula os principais IPs de origem, IPs de destino e portas de destino.
 def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None):
     check_cancellation(cancel_requested)
     if limit < 1:
         raise ValueError("limit must be at least 1.")
 
-    # Mantém o mesmo formato de resultado para capturas vazias.
     if not packet_records:
         return {
             "top_sources": [],
@@ -122,12 +106,10 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
     top_destinations = _rank_addresses(dataframe, "destination_ip", limit)
     check_cancellation(cancel_requested)
 
-    # Considera apenas portas disponíveis em pacotes TCP ou UDP.
     port_packets = dataframe.loc[
         dataframe["transport_protocol"].isin(["TCP", "UDP"])
     ].dropna(subset=["destination_port"])
 
-    # A mesma porta em TCP e UDP representa duas entradas distintas.
     port_summary = (
         port_packets
         .groupby(
@@ -139,7 +121,6 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
         )
     )
 
-    # Ordena por frequência e usa protocolo e porta para desempatar.
     port_summary = (
         port_summary
         .sort_values(
@@ -150,8 +131,6 @@ def calculate_traffic_rankings(packet_records, limit=5, *, cancel_requested=None
     )
     check_cancellation(cancel_requested)
 
-    # Converte a porta para int porque valores ausentes podem provocar
-    # uma representação numérica com casas decimais no DataFrame.
     top_destination_ports = [
         {
             "transport_protocol": row.transport_protocol,

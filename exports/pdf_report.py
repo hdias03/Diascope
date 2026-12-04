@@ -6,7 +6,6 @@ from PySide6.QtGui import QPageSize, QPdfWriter, QTextDocument
 
 
 def _number_list(numbers):
-    # Short paragraphs let long evidence lists flow across page boundaries.
     return "".join(
         "<div>" + ", ".join(map(str, numbers[start:start + 48])) + "</div>"
         for start in range(0, len(numbers), 48)
@@ -67,7 +66,6 @@ def export_report_pdf(path, source, statistics, settings, alerts):
     document = QTextDocument()
     document.setHtml(_report_html(source, statistics, settings, alerts))
 
-    # Commit only after Qt has finished writing the PDF trailer.
     output = QSaveFile(str(path))
     if not output.open(QIODevice.OpenModeFlag.WriteOnly):
         raise OSError(output.errorString())

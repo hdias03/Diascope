@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from core.processing import check_cancellation
 
 
-# Cada análise usa uma cópia imutável dos limites escolhidos para a sessão.
 @dataclass(frozen=True)
 class DetectionSettings:
     port_threshold: int = 20
@@ -18,7 +17,6 @@ class DetectionSettings:
 DEFAULT_SETTINGS = DetectionSettings()
 
 
-# Deteta muitos contactos com portas diferentes do mesmo destino.
 def detect_port_scans(
     packet_records,
     port_threshold=DEFAULT_SETTINGS.port_threshold,
@@ -26,7 +24,6 @@ def detect_port_scans(
     *,
     cancel_requested=None,
 ):
-    # Impede configurações que não fazem sentido para esta regra.
     if port_threshold < 1:
         raise ValueError("port_threshold must be at least 1.")
 
@@ -35,15 +32,11 @@ def detect_port_scans(
 
     alerts = []
 
-    # Cada par de IPs tem a sua fila de pacotes e contagem de portas.
     windows = defaultdict(deque)
     port_counts = defaultdict(Counter)
 
-    # Nesta versão, cada par de IPs gera no máximo um alerta por captura.
     alerted_pairs = set()
 
-    # Ordena por tempo sem alterar a lista original.
-    # Guarda também o número original para localizar o pacote na tabela.
     check_cancellation(cancel_requested)
     indexed_packets = sorted(
         enumerate(packet_records, start=1),
@@ -51,14 +44,12 @@ def detect_port_scans(
     )
 
     for iteration, (packet_number, packet) in enumerate(indexed_packets):
-        # Verifica também pacotes ignorados pela regra, sem consultar a cada campo.
         if iteration % 256 == 0:
             check_cancellation(cancel_requested)
         source_ip = packet["source_ip"]
         destination_ip = packet["destination_ip"]
         destination_port = packet["destination_port"]
 
-        # Ignora registos sem os campos necessários para esta regra.
         if (
             source_ip is None
             or destination_ip is None
@@ -76,23 +67,18 @@ def detect_port_scans(
         window = windows[pair]
         counts = port_counts[pair]
 
-        # Retira os pacotes que já ficaram fora da janela temporal.
-        # Um pacote exatamente a 10 segundos continua incluído.
         while window and timestamp - window[0][0] > window_seconds:
             _, old_port, _ = window.popleft()
             counts[old_port] -= 1
 
-            # A porta só deixa de contar quando não restam pacotes dela.
             if counts[old_port] == 0:
                 del counts[old_port]
 
-        # Acrescenta o pacote atual à janela deste par de IPs.
         window.append(
             (timestamp, destination_port, packet_number)
         )
         counts[destination_port] += 1
 
-        # As chaves do Counter representam as portas diferentes.
         if len(counts) > port_threshold:
             alerts.append(
                 {
@@ -120,7 +106,6 @@ def detect_port_scans(
     return alerts
 
 
-# Deteta um volume elevado de pacotes SYN sem ACK por par de IPs.
 def detect_syn_activity(
     packet_records,
     syn_threshold=DEFAULT_SETTINGS.syn_threshold,
@@ -131,7 +116,6 @@ def detect_syn_activity(
     if syn_threshold < 1:
         raise ValueError("syn_threshold must be at least 1.")
 
-    # Match SYN (0x02) with ACK (0x10) clear.
     return [
         dict(evidence, rule="syn_activity", title="High SYN Activity",
              syn_threshold=syn_threshold, syn_count=evidence["packet_count"])
@@ -150,7 +134,6 @@ def detect_tcp_resets(
     if rst_threshold < 1:
         raise ValueError("rst_threshold must be at least 1.")
 
-    # Only the RST bit matters. RST and RST+ACK both count.
     return [
         dict(evidence, rule="tcp_resets", title="Repeated TCP resets",
              rst_threshold=rst_threshold)
@@ -164,11 +147,9 @@ def _tcp_flag_windows(packet_records, threshold, window_seconds, mask, expected_
     if window_seconds <= 0:
         raise ValueError("window_seconds must be greater than zero.")
 
-    # Each sender/receiver pair has an independent sliding window.
     windows = defaultdict(deque)
     alerted_pairs = set()
 
-    # Ordena por tempo e preserva a numeração original dos pacotes.
     check_cancellation(cancel_requested)
     indexed_packets = sorted(
         enumerate(packet_records, start=1),
@@ -182,7 +163,6 @@ def _tcp_flag_windows(packet_records, threshold, window_seconds, mask, expected_
         destination_ip = packet["destination_ip"]
         flags = packet["tcp_flags"]
 
-        # A regra só pode analisar TCP com IPs e flags disponíveis.
         if (
             packet["transport_protocol"] != "TCP"
             or source_ip is None
@@ -196,18 +176,15 @@ def _tcp_flag_windows(packet_records, threshold, window_seconds, mask, expected_
 
         pair = (source_ip, destination_ip)
 
-        # Mantém um único alerta desta regra por par e por captura.
         if pair in alerted_pairs:
             continue
 
         timestamp = packet["timestamp"]
         window = windows[pair]
 
-        # A packet exactly on the time boundary still counts.
         while window and timestamp - window[0][0] > window_seconds:
             window.popleft()
 
-        # Cada entrada guarda o instante e o número original do pacote.
         window.append((timestamp, packet_number))
 
         if len(window) > threshold:

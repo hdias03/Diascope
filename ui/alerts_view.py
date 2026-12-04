@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
 )
 
 
-# Apresenta os alertas e a evidência que levou à sua criação.
 class AlertsView(QWidget):
     packets_requested = Signal(int)
 
@@ -76,7 +75,6 @@ class AlertsView(QWidget):
         detail_layout.addLayout(detail_header)
         detail_layout.addWidget(self.evidence_text)
 
-        # O divisor permite reservar mais espaço para a lista ou para a evidência.
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self.table)
@@ -90,7 +88,6 @@ class AlertsView(QWidget):
         layout.addWidget(splitter, 1)
         self.table.itemSelectionChanged.connect(self._show_selected_evidence)
 
-    # Guarda o texto uma vez por alerta; a seleção atualiza o painel acessível.
     def _show_selected_evidence(self):
         rows = self.table.selectionModel().selectedRows()
         self.view_packets_button.setEnabled(bool(rows))
@@ -104,13 +101,11 @@ class AlertsView(QWidget):
             self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
         )
 
-    # Envia a linha selecionada; a janela já tem o alerta e os números originais.
     def _request_selected_packets(self):
         rows = self.table.selectionModel().selectedRows()
         if rows:
             self.packets_requested.emit(rows[0].row())
 
-    # Usado também pelo botão de evidência do Overview.
     def select_alert(self, index):
         if 0 <= index < self.table.rowCount():
             self.table.setCurrentCell(index, 0)
@@ -118,9 +113,7 @@ class AlertsView(QWidget):
             self.table.scrollToItem(self.table.item(index, 0))
             self.table.setFocus()
 
-    # Apresenta os campos comuns e a evidência específica de cada regra.
     def display_alerts(self, alerts):
-        # Impede sinais intermédios de apresentarem dados da captura anterior.
         blocker = QSignalBlocker(self.table)
         self.table.clearContents()
         self.table.setRowCount(len(alerts))
@@ -136,14 +129,12 @@ class AlertsView(QWidget):
         )
 
         for row_index, alert in enumerate(alerts):
-            # Mede o intervalo dos pacotes que justificaram este alerta.
             duration = (
                 alert["end_timestamp"]
                 - alert["start_timestamp"]
             )
             elapsed = f"{duration:.6f}".rstrip("0").rstrip(".")
 
-            # O port scan conta portas de destino diferentes.
             if alert["rule"] == "port_scan":
                 explanation = (
                     f"{alert['source_ip']} contacted {alert['unique_port_count']} different ports "
@@ -168,7 +159,6 @@ class AlertsView(QWidget):
                     f"Destination ports: {ports_text}"
                 )
 
-            # A atividade SYN conta pacotes, mesmo que usem a mesma porta.
             elif alert["rule"] == "syn_activity":
                 explanation = (
                     f"{alert['source_ip']} sent {alert['syn_count']} SYN packets without ACK "
@@ -199,7 +189,6 @@ class AlertsView(QWidget):
                 threshold_text = f">{alert['rst_threshold']} resets / {alert['window_seconds']:g} s"
                 rule_details = "Counted packets: RST set, including RST+ACK."
 
-            # Torna explícito um tipo de alerta que ainda não sabemos apresentar.
             else:
                 raise ValueError(
                     f"Unsupported alert rule: {alert['rule']}"
@@ -214,7 +203,6 @@ class AlertsView(QWidget):
                 f"{duration:.6f}",
             ]
 
-            # Permite localizar a evidência pelos números originais dos pacotes.
             packets_text = ", ".join(
                 str(number)
                 for number in alert["packet_numbers"]

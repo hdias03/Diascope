@@ -12,7 +12,6 @@ from ui.traffic_view import TrafficView
 class TrafficPaginationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Exercita os widgets reais sem abrir uma janela no ambiente de trabalho.
         cls.app = QApplication.instance() or QApplication([
             "pagination-tests", "-platform", "offscreen",
         ])
@@ -27,7 +26,6 @@ class TrafficPaginationTests(unittest.TestCase):
         self.view = TrafficView()
         self.addCleanup(self.view.deleteLater)
 
-    # Verifica os controlos reais, incluindo o salto direto para uma página.
     def test_navigation_controls_and_range(self):
         self.view.display_packets(self.records)
         self.assertEqual(self.view.page_input.maximum(), 3)
@@ -49,7 +47,6 @@ class TrafficPaginationTests(unittest.TestCase):
         self.view.page_input.setValue(3)
         self.assertEqual(self.view.packet_model.page_index, 2)
 
-    # Sem resultados, não existem páginas navegáveis; limpar o filtro repõe a primeira.
     def test_empty_filter_disables_navigation(self):
         self.view.display_packets(self.records)
         self.view.last_button.click()
@@ -66,12 +63,10 @@ class TrafficPaginationTests(unittest.TestCase):
         self.assertEqual(self.view.page_input.value(), 1)
         self.assertTrue(self.view.next_button.isEnabled())
 
-    # A acessibilidade recebe apenas as células da página, mesmo numa captura enorme.
     def test_accessibility_is_bounded_by_page_size(self):
         self.view.display_packets([self.records[0]] * 961180)
         self.assertEqual(self.view.packet_model.page_count(), 962)
         interface = QAccessible.queryAccessibleInterface(self.view.table)
-        # Inclui margem para cabeçalhos, sem depender da sua representação exata no Qt.
         self.assertLessEqual(interface.childCount(), 11000)
         self.view.last_button.click()
         self.assertEqual(self.view.packet_model.rowCount(), 180)
@@ -79,7 +74,6 @@ class TrafficPaginationTests(unittest.TestCase):
         self.assertEqual(model.data(model.index(179, 0)), "961180")
         self.assertLessEqual(interface.childCount(), 2000)
 
-    # A janela conta todos os resultados e entrega a captura completa ao exportador.
     def test_main_window_counts_and_export_keep_full_capture(self):
         window = MainWindow()
         self.addCleanup(window.deleteLater)

@@ -69,7 +69,6 @@ class DetectionSettingsDialog(QDialog):
         self.rst_threshold.setValue(settings.rst_threshold)
         self.rst_window.setValue(settings.rst_window_seconds)
 
-    # Os campos são um rascunho até o utilizador escolher Apply.
     def settings(self):
         return DetectionSettings(
             port_threshold=self.port_threshold.value(),

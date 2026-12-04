@@ -47,7 +47,6 @@ class CaptureReadingTests(unittest.TestCase):
         self.assertEqual(counts, sorted(counts))
         self.assertEqual(records, parse_pcap(self.path))
 
-    # Leitura cancelada fecha o ficheiro e nunca devolve os primeiros pacotes como resultado.
     def test_cancelling_during_reading_closes_file(self):
         cancelled = Event()
 
@@ -74,7 +73,6 @@ class CaptureReadingTests(unittest.TestCase):
 
 
 class AnalysisCancellationTests(unittest.TestCase):
-    # Inclui pacotes ignorados pelas regras: estes também têm de permitir cancelar.
     def test_detectors_cancel_during_iteration(self):
         records = [dict(row, source_ip=None) for row in packet_records(600)]
         for detector in (detect_port_scans, detect_syn_activity):
@@ -169,7 +167,6 @@ class CaptureWorkerProgressTests(unittest.TestCase):
                 self.assertEqual(results, [])
                 self.assertEqual(failures, [])
 
-    # Executa uma thread real com uma pausa controlada, sem depender da velocidade do PC.
     def test_cancel_from_ui_thread_finishes_background_worker(self):
         entered, release = Event(), Event()
         worker = CaptureWorker("capture.pcap")
@@ -217,7 +214,6 @@ class CaptureLoadingWindowTests(unittest.TestCase):
         ):
             self.window.open_capture()
 
-    # Cobre sinais de progresso, erro e sucesso já na fila quando o utilizador cancela.
     def test_late_results_after_cancel_preserve_previous_capture_and_restore_controls(self):
         window = self.window
         window.on_capture_loaded("previous.pcap", self.records, [], self.statistics)
@@ -245,7 +241,6 @@ class CaptureLoadingWindowTests(unittest.TestCase):
         self.assertTrue(window.export_packets_button.isEnabled())
         self.assertIn("previous capture kept", window.statusBar().currentMessage())
 
-        # Uma nova tentativa repõe o cancelamento e aceita uma captura completa.
         self.start_loading()
         self.assertTrue(window.cancel_button.isEnabled())
         window.on_capture_loaded("new.pcap", self.records, [], self.statistics)
@@ -262,7 +257,6 @@ class CaptureLoadingWindowTests(unittest.TestCase):
         self.assertFalse(self.window.export_alerts_button.isEnabled())
         self.assertIn("no capture loaded", self.window.statusBar().currentMessage())
 
-    # Opera os mesmos botões que o utilizador, sem depender de ficheiros privados.
     def edit_settings(self, action, *, restore=False, **values):
         def interact():
             dialog = self.app.activeModalWidget()

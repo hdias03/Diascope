@@ -27,12 +27,10 @@ class CaptureLimitTests(unittest.TestCase):
         )
         wrpcap(str(self.capture_path), [packet, packet, packet])
 
-    # Usa limites pequenos com ficheiros reais para testar a fronteira sem gerar milhões de pacotes.
     def test_exact_file_size_limit_is_accepted(self):
         with patch("core.parser.MAX_CAPTURE_BYTES", self.capture_path.stat().st_size):
             self.assertEqual(len(parse_pcap(self.capture_path)), 3)
 
-    # O ficheiro deve ser fechado e rejeitado antes de criar o leitor Scapy.
     def test_oversized_file_is_rejected_before_parsing(self):
         with open(self.capture_path, "rb") as capture_file:
             with (
@@ -49,7 +47,6 @@ class CaptureLimitTests(unittest.TestCase):
         with patch("core.parser.MAX_CAPTURE_PACKETS", 3):
             self.assertEqual(len(parse_pcap(self.capture_path)), 3)
 
-    # A exceção impede devolver os primeiros registos como se fossem a captura completa.
     def test_excess_packet_rejects_capture_and_closes_file(self):
         with open(self.capture_path, "rb") as capture_file:
             with (
@@ -60,7 +57,6 @@ class CaptureLimitTests(unittest.TestCase):
                     parse_pcap(self.capture_path)
             self.assertTrue(capture_file.closed)
 
-    # O mesmo limite aplica-se a PCAPNG, sem depender da extensão do ficheiro.
     def test_pcapng_obeys_packet_limit(self):
         capture_path = self.capture_path.with_suffix(".pcapng")
         packet = Ether() / IP() / UDP()
@@ -70,7 +66,6 @@ class CaptureLimitTests(unittest.TestCase):
             with self.assertRaises(CaptureLimitError):
                 parse_pcap(capture_path)
 
-    # A linha de comandos apresenta uma mensagem curta, sem traceback.
     def test_cli_reports_limit_and_failure_exit_code(self):
         output = io.StringIO()
         with (
@@ -82,7 +77,6 @@ class CaptureLimitTests(unittest.TestCase):
         self.assertIn("2 packet limit", output.getvalue())
         self.assertNotIn("Traceback", output.getvalue())
 
-    # O worker comunica uma falha esperada, sem executar deteções sobre dados parciais.
     def test_worker_emits_failure_without_partial_results(self):
         worker = CaptureWorker(str(self.capture_path))
         failures = []
@@ -107,7 +101,6 @@ class CaptureLimitWindowTests(unittest.TestCase):
             "capture-limit-tests", "-platform", "offscreen",
         ])
 
-    # Uma falha de carregamento mantém a captura anterior e permite voltar a abrir/exportar.
     def test_limit_failure_preserves_previous_capture(self):
         window = MainWindow()
         self.addCleanup(window.deleteLater)

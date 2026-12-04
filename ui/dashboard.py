@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
 from ui.traffic_charts import ProtocolChart, TimelineChart
 
 
-# Apresenta a captura completa; a janela principal coordena a navegação.
 class Dashboard(QScrollArea):
     evidence_requested = Signal()
 
@@ -45,11 +44,9 @@ class Dashboard(QScrollArea):
         header.addWidget(self.report_button)
         layout.addLayout(header)
 
-        # Uma faixa contínua substitui os cartões e mantém as métricas alinhadas.
         strip = QFrame()
         strip.setObjectName("MetricStrip")
         self.metrics_layout = QGridLayout(strip)
-        # A grelha precisa de altura para duas filas na disposição compacta.
         self.metrics_layout.setVerticalSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.metrics_layout.setContentsMargins(0, 12, 0, 12)
         self.metrics_layout.setHorizontalSpacing(18)
@@ -139,7 +136,6 @@ class Dashboard(QScrollArea):
         self.body_layout.addWidget(aside, 1)
         layout.addLayout(self.body_layout)
 
-        # Acrescenta os gráficos depois das tabelas, mantendo os valores exatos acessíveis.
         self.charts_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.charts_layout.setSpacing(28)
         self.protocol_chart = ProtocolChart()
@@ -166,7 +162,6 @@ class Dashboard(QScrollArea):
         self._set_alert_style(False)
         self._arrange_columns()
 
-    # Os nomes de ficheiros e os campos de rede são texto, nunca HTML.
     def _label(self, text, name):
         label = QLabel(text)
         label.setObjectName(name)
@@ -205,7 +200,6 @@ class Dashboard(QScrollArea):
         box.addWidget(empty)
         return section, empty
 
-    # Em janelas estreitas, usa uma coluna; o scroll evita cortar conteúdo na vertical.
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._arrange_columns()
@@ -291,7 +285,6 @@ class Dashboard(QScrollArea):
         empty_label.setText(empty_text)
         empty_label.setVisible(not rows)
 
-    # Mostra o primeiro alerta da lista ordenada; a ligação abre essa mesma linha.
     def display_capture(self, file_path, alerts, *, live=False):
         self.capture_name.setText(str(file_path) if live else Path(file_path).name)
         self.capture_name.setToolTip(str(file_path))

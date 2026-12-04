@@ -1,5 +1,3 @@
-; Instalador Windows da versão de desenvolvimento, compilado depois do PyInstaller.
-; Mantém este AppId nas próximas versões para reconhecer a instalação existente.
 #define AppVersion "1.0-preview"
 
 [Setup]
@@ -27,11 +25,9 @@ RestartApplications=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Files]
-; Inclui a pasta _internal: o executável depende dos ficheiros que ela contém.
 Source: "..\dist\Diascope\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-; O atalho no menu Iniciar permite encontrar a aplicação na pesquisa do Windows.
 Name: "{userprograms}\Diascope"; Filename: "{app}\Diascope.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Diascope"; Filename: "{app}\Diascope.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 

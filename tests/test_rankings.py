@@ -4,7 +4,6 @@ from copy import deepcopy
 from core.statistics import calculate_traffic_rankings
 
 
-# Cria registos completos e permite adaptar campos para cada cenário.
 def make_packet(**overrides):
     packet = {
         "timestamp": 0.0,
@@ -22,7 +21,6 @@ def make_packet(**overrides):
 
 
 class TrafficRankingsTests(unittest.TestCase):
-    # Uma captura vazia produz rankings vazios.
     def test_empty_capture(self):
         self.assertEqual(
             calculate_traffic_rankings([]),
@@ -33,7 +31,6 @@ class TrafficRankingsTests(unittest.TestCase):
             },
         )
 
-    # Soma os bytes por origem e não conta o destino como emissor.
     def test_sources_are_ranked_by_bytes(self):
         packets = [
             make_packet(length_bytes=100),
@@ -64,13 +61,11 @@ class TrafficRankingsTests(unittest.TestCase):
             ],
         )
 
-        # A análise não deve modificar os dados originais.
         self.assertEqual(result["top_destinations"], [
             {"destination_ip": "192.0.2.20", "packet_count": 4, "total_bytes": 1800},
         ])
         self.assertEqual(packets, original_packets)
 
-    # Distingue TCP de UDP, inclui a porta zero e ignora campos indisponíveis.
     def test_ports_are_ranked_by_protocol_and_count(self):
         packets = [
             make_packet(),
@@ -104,7 +99,6 @@ class TrafficRankingsTests(unittest.TestCase):
             ],
         )
 
-    # Limita os resultados depois de ordenar, com desempates previsíveis.
     def test_limit_and_tie_order(self):
         packets = [
             make_packet(
@@ -135,7 +129,6 @@ class TrafficRankingsTests(unittest.TestCase):
             [80, 81],
         )
 
-        # O limite predefinido é cinco.
         more_packets = [
             make_packet(
                 source_ip=f"192.0.2.{index}",
@@ -151,7 +144,6 @@ class TrafficRankingsTests(unittest.TestCase):
             5,
         )
 
-    # Uma captura com pacotes pode não ter IPs ou portas para classificar.
     def test_unavailable_fields_produce_empty_rankings(self):
         packets = [
             make_packet(
@@ -173,7 +165,6 @@ class TrafficRankingsTests(unittest.TestCase):
             },
         )
 
-    # Rejeita limites que não permitiriam apresentar resultados.
     def test_invalid_limit(self):
         for limit in (0, -1):
             with self.subTest(limit=limit):

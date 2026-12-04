@@ -35,7 +35,6 @@ from ui.traffic_view import TrafficView
 from ui.theme import APPLICATION_STYLE
 
 
-# Coordena os controlos da janela, a leitura da captura e a apresentação.
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -45,20 +44,15 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(800, 560)
         self.setStyleSheet(APPLICATION_STYLE)
 
-        # Guarda os registos originais para funcionalidades futuras.
         self.packet_records = []
 
-        # Guarda os alertas da captura completa.
         self.alert_records = []
         self.evidence_alert_index = None
 
-        # None distingue a ausência de captura de uma captura vazia.
         self.capture_statistics = None
 
-        # Guarda a origem da captura para sugerir o nome do CSV.
         self.capture_path = None
 
-        # Mantém a tarefa acessível enquanto a thread está em execução.
         self.capture_worker = None
         self._cancel_requested = False
         self.detection_settings = DEFAULT_SETTINGS
@@ -69,7 +63,6 @@ class MainWindow(QMainWindow):
         self.live_button = QPushButton("Live capture")
         self.live_button.clicked.connect(self.start_live_capture)
 
-        # Só permite exportar depois de carregar uma captura.
         self.export_packets_button = QPushButton("Export packets CSV")
         self.export_packets_button.setEnabled(False)
         self.export_packets_button.setToolTip(
@@ -95,26 +88,22 @@ class MainWindow(QMainWindow):
         self.dashboard = Dashboard()
         self.dashboard.report_button.clicked.connect(self.export_report)
 
-        # Permite procurar um endereço IP exato na origem ou no destino.
         self.ip_filter_input = QLineEdit()
         self.ip_filter_input.setPlaceholderText(
             "Exact source or destination IP"
         )
         self.ip_filter_input.setClearButtonEnabled(True)
 
-        # Limita as opções aos protocolos que o parser já distingue.
         self.transport_filter_input = QComboBox()
         self.transport_filter_input.addItems(
             ["All", "TCP", "UDP", "Unclassified"]
         )
 
-        # Usa -1 como opção especial, mantendo 0 como uma porta distinta.
         self.port_filter_input = QSpinBox()
         self.port_filter_input.setRange(-1, 65535)
         self.port_filter_input.setSpecialValueText("Any")
         self.port_filter_input.setValue(-1)
 
-        # A identidade da aplicação fica no cabeçalho, disponível em todos os separadores.
         header = QFrame()
         header.setObjectName("AppHeader")
         controls_layout = QHBoxLayout(header)
@@ -141,7 +130,6 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self.export_packets_button)
         controls_layout.addWidget(self.export_alerts_button)
 
-        # Uma linha própria evita apertar os botões do cabeçalho em janelas pequenas.
         self.loading_panel = QWidget()
         loading_layout = QHBoxLayout(self.loading_panel)
         loading_layout.setContentsMargins(22, 6, 22, 6)
@@ -168,7 +156,6 @@ class MainWindow(QMainWindow):
         self.live_preview.setTextFormat(Qt.TextFormat.PlainText)
         self.live_preview.hide()
 
-        # Nas vistas de detalhe, mantém o ficheiro e a contagem filtrada visíveis.
         self.capture_context = QWidget()
         context_layout = QHBoxLayout(self.capture_context)
         context_layout.setContentsMargins(22, 6, 22, 6)
@@ -176,7 +163,6 @@ class MainWindow(QMainWindow):
         context_layout.addWidget(self.packet_count_label)
         self.capture_context.hide()
 
-        # Organiza os filtros numa linha separada dos controlos de abertura.
         filters_layout = QHBoxLayout()
         filters_layout.addWidget(QLabel("IP:"))
         filters_layout.addWidget(self.ip_filter_input, 1)
@@ -185,7 +171,6 @@ class MainWindow(QMainWindow):
         filters_layout.addWidget(QLabel("Port:"))
         filters_layout.addWidget(self.port_filter_input)
 
-        # Mantém os filtros dentro do separador de tráfego.
         traffic_page = QWidget()
         traffic_layout = QVBoxLayout(traffic_page)
         traffic_layout.setContentsMargins(26, 18, 26, 18)
@@ -212,10 +197,8 @@ class MainWindow(QMainWindow):
         traffic_layout.addLayout(filters_layout)
         traffic_layout.addWidget(self.traffic_view)
 
-        # Separa o resumo, a consulta de pacotes e a consulta de alertas.
         self.tabs = QTabWidget()
 
-        # Mostra primeiro o resumo geral da captura.
         self.tabs.addTab(
             self.dashboard,
             "Overview",
@@ -226,7 +209,6 @@ class MainWindow(QMainWindow):
             "Traffic",
         )
 
-        # Guarda o índice para atualizar a contagem no título.
         self.alerts_tab_index = self.tabs.addTab(
             self.alerts_view,
             "Alerts (0)",
@@ -235,7 +217,6 @@ class MainWindow(QMainWindow):
         self.alerts_view.packets_requested.connect(self.show_alert_packets)
         self.tabs.currentChanged.connect(lambda index: self.capture_context.setVisible(index != 0))
 
-        # Os controlos de abertura e exportação ficam acima dos separadores.
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
@@ -245,18 +226,15 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.capture_context)
         main_layout.addWidget(self.tabs)
 
-        # QMainWindow recebe um widget central que contém o layout.
         central_widget = QWidget()
         central_widget.setObjectName("AppContent")
         central_widget.setLayout(main_layout)
         self.setCentralWidget(central_widget)
 
-        # Liga o clique no botão ao método responsável por abrir a captura.
         self.open_button.clicked.connect(
             self.open_capture
         )
 
-        # Liga o botão à escolha do destino e gravação do CSV.
         self.export_packets_button.clicked.connect(
             self.export_packets
         )
@@ -264,8 +242,6 @@ class MainWindow(QMainWindow):
             self.export_alerts
         )
 
-        # Atualiza as linhas visíveis sempre que um dos filtros muda.
-        # Agrupa as teclas de um endereço numa só pesquisa. Enter aplica-o de imediato.
         self.ip_filter_timer = QTimer(self)
         self.ip_filter_timer.setSingleShot(True)
         self.ip_filter_timer.setInterval(250)
@@ -283,7 +259,6 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready")
 
-    # O resumo apresenta o primeiro alerta na mesma ordem da tabela de evidência.
     @Slot()
     def show_alert_evidence(self):
         if not self.alert_records:
@@ -311,7 +286,6 @@ class MainWindow(QMainWindow):
         self.evidence_panel.hide()
         self.traffic_view.table.setFocus()
 
-    # Ao mudar de conjunto, limpa os filtros sem recalcular a tabela três vezes.
     def _set_packet_scope(self, packet_numbers):
         self.ip_filter_timer.stop()
         with (
@@ -325,9 +299,7 @@ class MainWindow(QMainWindow):
         count = self.traffic_view.packet_model.set_evidence_packets(packet_numbers)
         self._update_packet_count(count)
 
-    # Permite escolher uma captura e inicia a leitura em segundo plano.
     def open_capture(self):
-        # Evita iniciar outra leitura enquanto existe uma tarefa pendente.
         if self.capture_worker is not None:
             return
 
@@ -338,7 +310,6 @@ class MainWindow(QMainWindow):
             "PCAP files (*.pcap);;All files (*)",
         )
 
-        # Cancelar a seleção mantém a captura atual.
         if not file_path:
             return
 
@@ -420,7 +391,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Detection settings updated for this session")
             return
 
-        # Só substitui as regras em vigor quando os novos alertas estiverem prontos.
         self._pending_settings = settings
         self._start_worker(
             CaptureWorker(
@@ -436,12 +406,10 @@ class MainWindow(QMainWindow):
         self.loading_label.setText(progress_text)
         self.loading_panel.show()
 
-        # Mostra o estado de carregamento e impede pedidos simultâneos.
         self.open_button.setEnabled(False)
         self.live_button.setEnabled(False)
         self.alerts_view.settings_button.setEnabled(False)
 
-        # Impede exportações enquanto a captura está a ser substituída.
         self.export_packets_button.setEnabled(False)
         self.export_alerts_button.setEnabled(False)
 
@@ -452,7 +420,6 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage(status_text)
 
-        # Cria a tarefa e liga os seus resultados aos métodos da janela.
         self.capture_worker = worker
         self.capture_worker.alerts_updated.connect(self.on_alerts_updated)
 
@@ -466,20 +433,16 @@ class MainWindow(QMainWindow):
         self.capture_worker.progress.connect(self.on_loading_progress)
         self.capture_worker.cancelled.connect(self.on_capture_cancelled)
 
-        # finished é emitido pelo QThread, quer a leitura tenha sucesso ou falhe.
         self.capture_worker.finished.connect(
             self.on_loading_finished
         )
 
-        # Agenda a libertação do objeto Qt depois de a thread terminar.
         self.capture_worker.finished.connect(
             self.capture_worker.deleteLater
         )
 
-        # Inicia a nova thread; chamar run() diretamente não faria isso.
         self.capture_worker.start()
 
-    # O pedido é cooperativo: nunca força a destruição de uma thread em execução.
     @Slot()
     def cancel_loading(self):
         if self.capture_worker is None or self._cancel_requested:
@@ -494,7 +457,6 @@ class MainWindow(QMainWindow):
 
     @Slot(str, int)
     def on_loading_progress(self, stage, packet_count):
-        # Sinais já na fila não devem substituir a indicação de cancelamento.
         if self.capture_worker is None or self._cancel_requested:
             return
         self.stop_button.hide()
@@ -518,7 +480,6 @@ class MainWindow(QMainWindow):
         else:
             self.apply_filters()
 
-    # Aplica os filtros atuais e apresenta a contagem visível e total.
     @Slot()
     def apply_filters(self):
         self.ip_filter_timer.stop()
@@ -553,7 +514,6 @@ class MainWindow(QMainWindow):
         self.alerts_view.display_alerts(alerts)
         self.tabs.setTabText(self.alerts_tab_index, f"Alerts ({len(alerts)})")
 
-    # Recebe os resultados completos na thread da interface.
     @Slot(str, object, object, object)
     def on_capture_loaded(
         self,
@@ -562,11 +522,9 @@ class MainWindow(QMainWindow):
         alerts,
         statistics,
     ):
-        # Cobre o clique em Cancel após o worker emitir o resultado, mas antes de o Qt o entregar.
         if self._cancel_requested:
             self.on_capture_cancelled()
             return
-        # A partir daqui os resultados completos são apresentados numa única atualização.
         self.cancel_button.setEnabled(False)
         self.packet_records = packet_records
         self.capture_statistics = statistics
@@ -575,7 +533,6 @@ class MainWindow(QMainWindow):
         self.evidence_alert_index = None
         self.evidence_panel.hide()
 
-        # Atualiza as três vistas com resultados da mesma captura.
         self.traffic_view.display_packets(
             self.packet_records
         )
@@ -596,14 +553,12 @@ class MainWindow(QMainWindow):
             file_path
         )
 
-        # Os filtros afetam o tráfego visível, sem alterar os alertas.
         self.apply_filters()
 
         self.statusBar().showMessage(
             f"Capture loaded — {len(self.alert_records)} alert(s)"
         )
 
-    # Apresenta a falha sem substituir os dados da captura anterior.
     @Slot(str)
     def on_capture_failed(self, message):
         if self._cancel_requested:
@@ -627,7 +582,6 @@ class MainWindow(QMainWindow):
             f"The capture could not be loaded.\n\n{message}",
         )
 
-    # Repõe os controlos depois de a thread terminar.
     @Slot()
     def on_loading_finished(self):
         if self._cancel_requested:
@@ -648,7 +602,6 @@ class MainWindow(QMainWindow):
             True
         )
 
-        # Uma captura vazia também pode ser exportada: produz apenas o cabeçalho.
         self.export_packets_button.setEnabled(
             self.capture_statistics is not None
         )
@@ -657,12 +610,10 @@ class MainWindow(QMainWindow):
         )
         self.dashboard.report_button.setEnabled(self.capture_statistics is not None)
 
-    # Exporta a captura completa para um destino escolhido pelo utilizador.
     @Slot()
     def export_packets(self):
         self._export_csv("packet", self.packet_records, export_packets_csv)
 
-    # Inclui todos os alertas, independentemente dos filtros de tráfego.
     @Slot()
     def export_alerts(self):
         self._export_csv("alert", self.alert_records, export_alerts_csv)
@@ -672,7 +623,6 @@ class MainWindow(QMainWindow):
         index = self.evidence_alert_index
         if index is None or self.capture_worker is not None:
             return
-        # As linhas visíveis podem ter outros filtros. O CSV refere-se ao alerta completo.
         alert = self.alert_records[index]
         writer = partial(export_packets_csv, packet_numbers=sorted(alert["packet_numbers"]))
         self._export_csv("packet", self.packet_records, writer,
@@ -684,22 +634,18 @@ class MainWindow(QMainWindow):
         dialog.setFileMode(QFileDialog.FileMode.AnyFile)
         dialog.setNameFilter(f"{extension.upper()} files (*.{extension})")
 
-        # Acrescenta a extensão quando o utilizador escreve apenas o nome.
         dialog.setDefaultSuffix(extension)
 
-        # Exemplo: 2.pcap sugere 2_packets.csv ou 2_alerts.csv.
         stem = self.capture_path.stem if self.capture_path is not None else "live_capture"
         dialog.selectFile(f"{stem}_{suffix}.{extension}")
 
         try:
-            # Cancelar termina sem gravar ficheiros.
             if not dialog.exec():
                 return
 
             export_path = Path(dialog.selectedFiles()[0])
 
         finally:
-            # Liberta o diálogo quando terminar a interação.
             dialog.deleteLater()
 
         if self.capture_path is not None and (
@@ -736,7 +682,6 @@ class MainWindow(QMainWindow):
             if export_path is None:
                 return
 
-            # Usa os registos completos, independentemente das linhas visíveis.
             exported_count = export_function(
                 export_path,
                 records,
@@ -766,7 +711,6 @@ class MainWindow(QMainWindow):
                 f"{export_path}",
             )
 
-    # Evita destruir a janela enquanto a tarefa ainda está pendente.
     def closeEvent(self, event):
         if self.capture_worker is not None:
             event.ignore()

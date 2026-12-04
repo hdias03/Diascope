@@ -3,7 +3,6 @@ import unittest
 from core.detectors import detect_syn_activity
 
 
-# Cria um registo SYN e permite alterar campos em cada teste.
 def make_syn_packet(timestamp, **overrides):
     packet = {
         "timestamp": timestamp,
@@ -21,11 +20,9 @@ def make_syn_packet(timestamp, **overrides):
 
 
 class SynActivityTests(unittest.TestCase):
-    # Uma captura vazia não gera alertas.
     def test_empty_capture(self):
         self.assertEqual(detect_syn_activity([]), [])
 
-    # O limite é ultrapassado no pacote 101, mesmo usando sempre a porta 80.
     def test_threshold_and_evidence(self):
         packets = [
             make_syn_packet(index / 100)
@@ -56,16 +53,15 @@ class SynActivityTests(unittest.TestCase):
             list(range(1, 102)),
         )
 
-    # Aceita SYN com flags adicionais, mas exclui qualquer combinação com ACK.
     def test_tcp_flags(self):
         cases = [
-            (0x02, 1),   # SYN.
-            (0xC2, 1),   # SYN com ECE e CWR.
-            (0x12, 0),   # SYN+ACK.
-            (0x10, 0),   # ACK.
-            (0x04, 0),   # RST.
-            (0x00, 0),   # Sem flags.
-            (None, 0),   # Flags indisponíveis.
+            (0x02, 1),
+            (0xC2, 1),
+            (0x12, 0),
+            (0x10, 0),
+            (0x04, 0),
+            (0x00, 0),
+            (None, 0),
         ]
 
         for flags, expected_alerts in cases:
@@ -85,7 +81,6 @@ class SynActivityTests(unittest.TestCase):
                     expected_alerts,
                 )
 
-    # Ignora outros protocolos e registos sem os IPs necessários.
     def test_unusable_records_are_ignored(self):
         cases = [
             {"transport_protocol": "UDP"},
@@ -109,7 +104,6 @@ class SynActivityTests(unittest.TestCase):
                     [],
                 )
 
-    # Inclui exatamente 10 segundos e exclui intervalos superiores.
     def test_time_window_boundary(self):
         for last_time, expected_alerts in (
             (10.0, 1),
@@ -132,7 +126,6 @@ class SynActivityTests(unittest.TestCase):
                     expected_alerts,
                 )
 
-    # Não junta pacotes de origens ou destinos diferentes.
     def test_ip_pairs_are_independent(self):
         packets = [
             make_syn_packet(0.0),
@@ -152,7 +145,6 @@ class SynActivityTests(unittest.TestCase):
             [],
         )
 
-    # Analisa por ordem temporal sem reordenar a lista original.
     def test_unsorted_input_preserves_packet_numbers(self):
         packets = [
             make_syn_packet(2.0),
@@ -173,7 +165,6 @@ class SynActivityTests(unittest.TestCase):
             [2, 3, 1],
         )
 
-    # Mais pacotes do mesmo par não duplicam o primeiro alerta.
     def test_one_alert_per_pair(self):
         packets = [
             make_syn_packet(0.0)
@@ -185,7 +176,6 @@ class SynActivityTests(unittest.TestCase):
             1,
         )
 
-    # Rejeita limites e janelas sem sentido.
     def test_invalid_settings(self):
         for settings in (
             {"syn_threshold": 0},

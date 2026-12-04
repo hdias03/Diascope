@@ -14,7 +14,6 @@ class TrafficTimelineTests(unittest.TestCase):
         self.assertEqual(result["bin_edges_seconds"], [0.0, 1.0])
         self.assertEqual(result["bytes_per_bin"], [100])
 
-    # Valida fronteiras, intervalos vazios e ordem original dos registos.
     def test_unsorted_packets_boundaries_and_gaps(self):
         records = [
             {"timestamp": 104.0, "length_bytes": 40},
@@ -36,7 +35,6 @@ class TrafficTimelineTests(unittest.TestCase):
         self.assertEqual(result["bytes_per_bin"], [656])
         self.assertEqual(result["bin_width_seconds"], 1.0)
 
-    # Um intervalo muito longo não deve gerar milhões de pontos ou perder o último pacote.
     def test_long_capture_is_bounded_and_preserves_total(self):
         result = calculate_traffic_timeline([
             {"timestamp": 0.0, "length_bytes": 60},

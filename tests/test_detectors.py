@@ -3,7 +3,6 @@ import unittest
 from core.detectors import detect_port_scans
 
 
-# Cria um registo com o mesmo formato produzido pelo parser.
 def make_packet(
     timestamp,
     destination_port,
@@ -24,11 +23,9 @@ def make_packet(
 
 
 class PortScanTests(unittest.TestCase):
-    # Uma captura vazia não gera alertas.
     def test_empty_capture(self):
         self.assertEqual(detect_port_scans([]), [])
 
-    # O limite exige mais de 20 portas, tanto para TCP como para UDP.
     def test_threshold_and_alert_evidence(self):
         for transport in ("TCP", "UDP"):
             with self.subTest(transport=transport):
@@ -65,7 +62,6 @@ class PortScanTests(unittest.TestCase):
                     list(range(1, 22)),
                 )
 
-    # Muitos pacotes para a mesma porta não constituem esta regra.
     def test_repeated_port_does_not_trigger(self):
         packets = [
             make_packet(index / 100, 80)
@@ -74,7 +70,6 @@ class PortScanTests(unittest.TestCase):
 
         self.assertEqual(detect_port_scans(packets), [])
 
-    # Inclui o limite exato de 10 segundos e exclui valores superiores.
     def test_time_window_boundary(self):
         for last_time, expected_alerts in (
             (10.0, 1),
@@ -92,7 +87,6 @@ class PortScanTests(unittest.TestCase):
                     expected_alerts,
                 )
 
-    # Não mistura contactos de origens ou destinos diferentes.
     def test_ip_pairs_are_independent(self):
         packets = [
             make_packet(0.0, port)
@@ -112,7 +106,6 @@ class PortScanTests(unittest.TestCase):
 
         self.assertEqual(detect_port_scans(packets), [])
 
-    # Expirar um pacote não remove uma porta que ainda tem outro na janela.
     def test_repeated_port_remains_after_old_packet_expires(self):
         packets = [
             make_packet(0.0, 1),
@@ -130,7 +123,6 @@ class PortScanTests(unittest.TestCase):
         self.assertEqual(alerts[0]["start_timestamp"], 9.0)
         self.assertNotIn(1, alerts[0]["packet_numbers"])
 
-    # Ordenar para analisar não deve alterar a ordem da captura original.
     def test_unsorted_input_preserves_original_order(self):
         packets = [
             make_packet(float(index), index + 1)
@@ -151,7 +143,6 @@ class PortScanTests(unittest.TestCase):
             list(range(21, 0, -1)),
         )
 
-    # Registos sem IP ou porta não causam falsos alertas nem erros.
     def test_missing_fields_are_ignored(self):
         packets = [
             make_packet(0.0, 80, source_ip=None),
@@ -165,7 +156,6 @@ class PortScanTests(unittest.TestCase):
             [],
         )
 
-    # Os pacotes seguintes do mesmo par não duplicam o primeiro alerta.
     def test_one_alert_per_pair(self):
         packets = [
             make_packet(0.0, port)
