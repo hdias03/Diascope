@@ -1,6 +1,6 @@
 # Diascope
 
-Diascope is a Windows desktop application for analysing network traffic. Open a PCAP file or start a short live capture, inspect the traffic, and follow a detection alert back to the numbered packets that triggered it.
+Diascope is a Windows desktop application for analysing network traffic. Open a PCAP or PCAPNG file or start a short live capture, inspect the traffic, and follow a detection alert back to the numbered packets that triggered it.
 
 I developed Diascope as a cybersecurity course project. I used Wireshark to check packet fields and compared the detector results with captures from an isolated VMware lab.
 

@@ -5,7 +5,9 @@ from PySide6.QtCore import QThread, Signal
 from scapy.error import Scapy_Exception
 
 from core.app_logging import diagnostic_hint
-from core.detectors import DEFAULT_SETTINGS, detect_port_scans, detect_syn_activity, detect_tcp_resets
+from core.detectors import (
+    DEFAULT_SETTINGS, PacketTimeline, detect_port_scans, detect_syn_activity, detect_tcp_resets,
+)
 from core.parser import CaptureLimitError, parse_pcap
 from core.processing import CaptureCancelled, check_cancellation
 from core.statistics import (
@@ -47,43 +49,43 @@ class CaptureWorker(QThread):
             cancel_requested=self._cancel_event.is_set,
         )
 
+    def _detect_alerts(self, packet_records):
+        packet_count = len(packet_records)
+        settings = self.settings
+        cancelled = self._cancel_event.is_set
+
+        self._report_progress("Detecting port scans", packet_count)
+        check_cancellation(cancelled)
+        timeline = PacketTimeline(packet_records)
+        alerts = detect_port_scans(
+            timeline, settings.port_threshold, settings.port_window_seconds,
+            cancel_requested=cancelled,
+        )
+
+        self._report_progress("Detecting SYN activity", packet_count)
+        alerts.extend(detect_syn_activity(
+            timeline, settings.syn_threshold, settings.syn_window_seconds,
+            cancel_requested=cancelled,
+        ))
+
+        self._report_progress("Detecting TCP resets", packet_count)
+        alerts.extend(detect_tcp_resets(
+            timeline, settings.rst_threshold, settings.rst_window_seconds,
+            cancel_requested=cancelled,
+        ))
+
+        alerts.sort(key=lambda alert: (
+            alert["end_timestamp"], alert["source_ip"], alert["destination_ip"], alert["rule"],
+        ))
+        return alerts
+
     def run(self):
         try:
             packet_records = self.packet_records
             if packet_records is None:
                 packet_records = self._read_records()
             packet_count = len(packet_records)
-
-            self._report_progress("Detecting port scans", packet_count)
-            alerts = detect_port_scans(
-                packet_records, self.settings.port_threshold, self.settings.port_window_seconds,
-                cancel_requested=self._cancel_event.is_set,
-            )
-
-            self._report_progress("Detecting SYN activity", packet_count)
-            alerts.extend(
-                detect_syn_activity(
-                    packet_records, self.settings.syn_threshold, self.settings.syn_window_seconds,
-                    cancel_requested=self._cancel_event.is_set,
-                )
-            )
-
-            self._report_progress("Detecting TCP resets", packet_count)
-            alerts.extend(
-                detect_tcp_resets(
-                    packet_records, self.settings.rst_threshold, self.settings.rst_window_seconds,
-                    cancel_requested=self._cancel_event.is_set,
-                )
-            )
-
-            alerts.sort(
-                key=lambda alert: (
-                    alert["end_timestamp"],
-                    alert["source_ip"],
-                    alert["destination_ip"],
-                    alert["rule"],
-                )
-            )
+            alerts = self._detect_alerts(packet_records)
 
             if self.packet_records is not None:
                 check_cancellation(self._cancel_event.is_set)

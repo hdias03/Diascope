@@ -17,6 +17,20 @@ class DetectionSettings:
 DEFAULT_SETTINGS = DetectionSettings()
 
 
+class PacketTimeline:
+    def __init__(self, packet_records):
+        self.numbered_packets = sorted(
+            enumerate(packet_records, start=1),
+            key=lambda item: item[1]["timestamp"],
+        )
+
+
+def _numbered_packets(packet_records):
+    if isinstance(packet_records, PacketTimeline):
+        return packet_records.numbered_packets
+    return PacketTimeline(packet_records).numbered_packets
+
+
 def detect_port_scans(
     packet_records,
     port_threshold=DEFAULT_SETTINGS.port_threshold,
@@ -38,10 +52,7 @@ def detect_port_scans(
     alerted_pairs = set()
 
     check_cancellation(cancel_requested)
-    indexed_packets = sorted(
-        enumerate(packet_records, start=1),
-        key=lambda item: item[1]["timestamp"],
-    )
+    indexed_packets = _numbered_packets(packet_records)
 
     for iteration, (packet_number, packet) in enumerate(indexed_packets):
         if iteration % 256 == 0:
@@ -151,10 +162,7 @@ def _tcp_flag_windows(packet_records, threshold, window_seconds, mask, expected_
     alerted_pairs = set()
 
     check_cancellation(cancel_requested)
-    indexed_packets = sorted(
-        enumerate(packet_records, start=1),
-        key=lambda item: item[1]["timestamp"],
-    )
+    indexed_packets = _numbered_packets(packet_records)
 
     for iteration, (packet_number, packet) in enumerate(indexed_packets):
         if iteration % 256 == 0:

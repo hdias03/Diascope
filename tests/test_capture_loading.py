@@ -3,11 +3,12 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 from scapy.all import Ether, IP, TCP, wrpcap
+from scapy.utils import PcapNgWriter
 
 from core.detectors import DEFAULT_SETTINGS, detect_port_scans, detect_syn_activity
 from core.parser import extract_packet_info, parse_pcap
@@ -167,6 +168,27 @@ class CaptureWorkerProgressTests(unittest.TestCase):
                 self.assertEqual(results, [])
                 self.assertEqual(failures, [])
 
+    def test_reanalysis_orders_records_once_and_keeps_original_evidence_numbers(self):
+        rows = packet_records(6)
+        for row, timestamp, flags in zip(rows, [3, 1, 1, 0, 1, 2], [2, 4, 2, 4, 2, 4]):
+            row.update(timestamp=timestamp, tcp_flags=flags)
+        records = MagicMock(spec=list)
+        records.__len__.return_value = len(rows)
+        records.__iter__.return_value = rows
+        settings = replace(DEFAULT_SETTINGS, port_threshold=1, syn_threshold=1, rst_threshold=1)
+        worker = CaptureWorker("", settings=settings, packet_records=records)
+        results = []
+        worker.alerts_updated.connect(results.append)
+
+        worker.run()
+
+        records.__iter__.assert_called_once()
+        self.assertEqual(len(results), 1)
+        self.assertEqual(
+            [(alert["rule"], alert["packet_numbers"]) for alert in results[0]],
+            [("port_scan", [4, 2]), ("syn_activity", [3, 5]), ("tcp_resets", [4, 2])],
+        )
+
     def test_cancel_from_ui_thread_finishes_background_worker(self):
         entered, release = Event(), Event()
         worker = CaptureWorker("capture.pcap")
@@ -213,6 +235,26 @@ class CaptureLoadingWindowTests(unittest.TestCase):
             patch.object(CaptureWorker, "start"),
         ):
             self.window.open_capture()
+
+    def test_open_capture_offers_pcapng_and_loads_it_into_the_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.pcapng"
+            with PcapNgWriter(str(path)) as writer:
+                writer.write(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+                             / IP(src="192.0.2.1", dst="192.0.2.2") / TCP(dport=443))
+            with (
+                patch("ui.main_window.QFileDialog.getOpenFileName", return_value=(str(path), "")) as dialog,
+                patch.object(CaptureWorker, "start"),
+            ):
+                self.window.open_button.click()
+            default_filter = dialog.call_args.args[3].split(";;")[0]
+            self.assertIn("*.pcap *.pcapng", default_filter)
+            self.window.capture_worker.run()
+            self.window.on_loading_finished()
+
+        self.assertEqual(self.window.capture_path, path)
+        self.assertEqual(self.window.capture_statistics["total_packets"], 1)
+        self.assertEqual(self.window.packet_records[0]["destination_port"], 443)
 
     def test_late_results_after_cancel_preserve_previous_capture_and_restore_controls(self):
         window = self.window

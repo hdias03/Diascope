@@ -34,7 +34,7 @@ class Dashboard(QScrollArea):
         self.capture_name = self._label("No capture loaded", "CaptureTitle")
         self.capture_name.setFont(self.mono_font)
         heading.addWidget(self.capture_name)
-        self.capture_hint = self._label("Open a PCAP to begin your analysis.", "Muted")
+        self.capture_hint = self._label("Open a PCAP or PCAPNG file to begin your analysis.", "Muted")
         heading.addWidget(self.capture_hint)
         header = QHBoxLayout()
         header.addLayout(heading, 1)

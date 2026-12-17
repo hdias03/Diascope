@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         self._pending_settings = None
 
         self.open_button = QPushButton("Open PCAP")
+        self.open_button.setToolTip("Open a PCAP or PCAPNG capture file.")
         self.open_button.setObjectName("OpenCapture")
         self.live_button = QPushButton("Live capture")
         self.live_button.clicked.connect(self.start_live_capture)
@@ -307,7 +308,7 @@ class MainWindow(QMainWindow):
             self,
             "Open capture",
             "",
-            "PCAP files (*.pcap);;All files (*)",
+            "Capture files (*.pcap *.pcapng);;All files (*)",
         )
 
         if not file_path:
